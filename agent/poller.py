@@ -9,7 +9,7 @@ from urllib.request import Request, urlopen
 from agent.auth import verify
 from agent import metrics
 from agent.requests import parse, initialize, claim_with_issue, finish, recover, pending, delivered
-from agent.preflight import inspect
+from agent.deployment import plan
 from agent.registry import verify_available
 
 BASE = "https://api.github.com/repos/esabea/urbita-cd"
@@ -52,8 +52,11 @@ def poll(token, key, directory, db):
                 continue
             try:
                 verify_available(request["image"])
-                inspect(directory, request["image"])
-                result = "Dry-run passed. No deployment performed."
+                deployment = plan(directory, request["image"])
+                result = ("Dry-run passed. No deployment performed.\n"
+                          + "Current: " + deployment["previous_image"] + "\n"
+                          + "Candidate: " + deployment["candidate_image"] + "\n"
+                          + "Migration policy: manual review required.")
                 metrics.increment("urbita_cd_dry_runs_success_total")
             except Exception:
                 result = "Dry-run failed. Inspect local agent logs and configuration."
