@@ -16,8 +16,8 @@ def inspect(directory: Path, image: str):
         if not (directory / name).is_file():
             raise ValueError("Missing required file: " + name)
     env = dict(os.environ, IMAGE=image)
-    compose = ["docker", "compose", "--project-name", "urbita-finance-production",
-               "--env-file", ".env", "-f", "compose.yaml"]
+    compose = ["docker", "compose", "--project-name", "urbita-finance",
+               "--profile", "prepared", "--env-file", ".env", "-f", "compose.yaml"]
     def run(args):
         result = subprocess.run(args, cwd=directory, env=env, capture_output=True,
                                 text=True, timeout=60, check=False)
