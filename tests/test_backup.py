@@ -11,7 +11,7 @@ class BackupTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             directory = Path(root)
             def execute(args, **kwargs):
-                if args[0] == "pg_dump":
+                if "pg_dump" in args:
                     kwargs["stdout"].write(b"archive")
             run.side_effect = execute
             result = backup(directory, "finance", "finance", 1, 1)
@@ -28,3 +28,10 @@ class BackupTests(unittest.TestCase):
             with self.assertRaises(CalledProcessError):
                 backup(Path(root), "finance", "finance", 1, 1)
             self.assertEqual(list(Path(root).iterdir()), [])
+
+    @patch("agent.backup.subprocess.run")
+    def test_other_database_rejected(self, run):
+        with tempfile.TemporaryDirectory() as root:
+            with self.assertRaises(ValueError):
+                backup(Path(root), "finance", "urbita", 1, 1)
+            run.assert_not_called()
