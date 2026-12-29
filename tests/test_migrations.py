@@ -20,11 +20,14 @@ class MigrationTests(unittest.TestCase):
             directory = Path(root)
             (directory/"secrets").mkdir()
             (directory/"secrets/migration.env").touch()
+            (directory/"migration.compose.yaml").touch()
             run.return_value.returncode = 0
             upgrade(directory, IMAGE, approved_image=IMAGE,
                     backup_verified=True, backward_compatible=True)
             self.assertEqual(run.call_args.args[0][-3:], ["alembic", "upgrade", "head"])
             self.assertIn("never", run.call_args.args[0])
+            self.assertIn("urbita-finance-migration", run.call_args.args[0])
+            self.assertIn("migration.compose.yaml", run.call_args.args[0])
             run.return_value.returncode = 1
             with self.assertRaises(RuntimeError):
                 upgrade(directory, IMAGE, approved_image=IMAGE,
