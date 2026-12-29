@@ -1,11 +1,19 @@
 # Urbita CD
 
-Orquestación manual de despliegues en Contabo. CI construye y publica; CD consume imágenes GHCR por digest, sin reconstrucción.
+Orquestación manual de despliegues en Contabo. CI construye y publica; CD consume imágenes GHCR por digest, sin reconstrucción. No existe entorno de desarrollo desplegado.
 
-## Piloto
+## Piloto: urbita-finance (producción)
 
-Solo urbita-api en desarrollo. Producción deshabilitada. El primer workflow valida una referencia de imagen registrada por CI; no conecta a la VPS ni modifica servicios.
+El workflow Validate Finance production release valida una etiqueta build/production/RUN_ID-ATTEMPT y su ejecución CI exitosa en main. Requiere CD_FINANCE_READ_TOKEN con Contents y Actions de lectura en urbita-finance. No conecta a la VPS ni modifica servicios.
 
-## Pendiente antes de habilitar despliegue
+## Contrato existente (pendiente de confirmar en VPS)
 
-Confirmar proyecto y rutas Compose, servicio exacto, credenciales GHCR y SSH con host key verificada, health check, política de migraciones y recuperación de base de datos. No ejecutar rollback de esquema automáticamente.
+- Directorio: /opt/urbita-finance/production
+- Proyecto Compose: urbita-finance-production
+- Servicios coordinados: finance e importer; ambos usan el mismo digest.
+- Migraciones: Alembic con secrets/migration.env. No downgrade automático.
+- El workflow antiguo prepara archivos en producción por SSH; retirar esa responsabilidad solo después de validar CD.
+
+## Antes de habilitar despliegue
+
+Inspeccionar configuración real sin mostrar secretos, verificar host key SSH y permisos GHCR, conservar imagen anterior (no ejecutar prune), comprobar compatibilidad de esquema y backup, y validar salud de finance e importer. Dry-run por defecto. Despliegue real requiere autorización explícita.
