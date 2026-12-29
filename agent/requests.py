@@ -25,5 +25,35 @@ def claim(db_path, request):
     """Claim only after independent authorization; never retry implicitly."""
     with sqlite3.connect(db_path) as db:
         db.execute("CREATE TABLE IF NOT EXISTS requests (run_id INTEGER, attempt INTEGER, state TEXT NOT NULL, PRIMARY KEY(run_id, attempt))")
-        cursor = db.execute("INSERT OR IGNORE INTO requests VALUES (?, ?, 'claimed')", (request["run_id"], request["attempt"]))
+        cursor = db.execute("INSERT OR IGNORE INTO requests (run_id, attempt, state) VALUES (?, ?, 'claimed')", (request["run_id"], request["attempt"]))
         return cursor.rowcount == 1
+
+
+def initialize(db_path):
+    with sqlite3.connect(db_path) as db:
+        db.execute("CREATE TABLE IF NOT EXISTS requests (run_id INTEGER, attempt INTEGER, state TEXT NOT NULL, PRIMARY KEY(run_id, attempt))")
+        columns = {row[1] for row in db.execute("PRAGMA table_info(requests)")}
+        for name, kind in (("issue_number", "INTEGER"), ("result", "TEXT")):
+            if name not in columns:
+                db.execute("ALTER TABLE requests ADD COLUMN " + name + " " + kind)
+
+def claim_with_issue(db_path, request, issue_number):
+    with sqlite3.connect(db_path) as db:
+        cursor = db.execute("INSERT OR IGNORE INTO requests (run_id, attempt, state, issue_number) VALUES (?, ?, 'claimed', ?)", (request["run_id"], request["attempt"], issue_number))
+        return cursor.rowcount == 1
+
+def finish(db_path, request, result):
+    with sqlite3.connect(db_path) as db:
+        db.execute("UPDATE requests SET state='pending_delivery', result=? WHERE run_id=? AND attempt=? AND state='claimed'", (result, request["run_id"], request["attempt"]))
+
+def recover(db_path):
+    with sqlite3.connect(db_path) as db:
+        db.execute("UPDATE requests SET state='pending_delivery', result='Dry-run interrupted; submit a new request. No automatic replay.' WHERE state='claimed' AND issue_number IS NOT NULL")
+
+def pending(db_path):
+    with sqlite3.connect(db_path) as db:
+        return db.execute("SELECT run_id, attempt, issue_number, result FROM requests WHERE state='pending_delivery'").fetchall()
+
+def delivered(db_path, run_id, attempt):
+    with sqlite3.connect(db_path) as db:
+        db.execute("UPDATE requests SET state='delivered' WHERE run_id=? AND attempt=? AND state='pending_delivery'", (run_id, attempt))
