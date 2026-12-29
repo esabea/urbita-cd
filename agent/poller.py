@@ -3,11 +3,12 @@ import json
 import os
 import time
 import logging
+import fcntl
 from pathlib import Path
 from urllib.request import Request, urlopen
 from agent.auth import verify
 from agent import metrics
-from agent.requests import parse, claim
+from agent.requests import parse, initialize, claim_with_issue, finish, recover, pending, delivered
 from agent.preflight import inspect
 
 BASE = "https://api.github.com/repos/esabea/urbita-cd"
@@ -46,7 +47,7 @@ def poll(token, key, directory, db):
             except Exception:
                 LOG.warning("Request %s not authorized or not ready", issue["number"])
                 continue
-            if not claim(db, request):
+            if not claim_with_issue(db, request, int(issue['number'])):
                 continue
             try:
                 inspect(directory, request["image"])
@@ -56,12 +57,29 @@ def poll(token, key, directory, db):
                 result = "Dry-run failed. Inspect local agent logs and configuration."
                 metrics.increment("urbita_cd_dry_runs_failure_total")
                 LOG.error("Preflight failed for issue %s", issue["number"])
-            try:
-                api(f"/issues/{int(issue['number'])}/comments", token, {"body": result})
-            except Exception:
-                LOG.error("Result delivery failed for issue %s; no automatic replay", issue["number"])
+            finish(db, request, result)
         if len(issues) < 100:
             break
+
+def flush_results(token, db):
+    for run_id, attempt, issue, result in pending(db):
+        marker = f"<!-- urbita-cd-result:{run_id}:{attempt} -->"
+        try:
+            found = False
+            for page in range(1, 21):
+                comments = api(f"/issues/{issue}/comments?per_page=100&page={page}", token)
+                if any(c.get("body") == result + "\n" + marker for c in comments):
+                    found = True
+                    break
+                if len(comments) < 100:
+                    break
+            else:
+                raise RuntimeError("Comment pagination limit")
+            if not found:
+                api(f"/issues/{issue}/comments", token, {"body": result + "\n" + marker})
+            delivered(db, run_id, attempt)
+        except Exception:
+            LOG.error("Result delivery pending for issue %s", issue)
 
 def main():
     logging.basicConfig(level=logging.INFO)
@@ -71,12 +89,18 @@ def main():
     db = Path(os.environ["CD_STATE_DB"])
     if len(key) < 32 or not directory.is_absolute() or not db.is_absolute():
         raise ValueError("Invalid agent configuration")
+    lock = open(str(db) + ".lock", "a")
+    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    initialize(db)
+    recover(db)
     port = int(os.environ.get("CD_METRICS_PORT", "0"))
     if port:
         metrics.start(port)
     while True:
         try:
+            flush_results(token, db)
             poll(token, key, directory, db)
+            flush_results(token, db)
             metrics.poll_success()
         except Exception:
             metrics.increment("urbita_cd_github_errors_total")
