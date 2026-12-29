@@ -10,6 +10,7 @@ from agent.auth import verify
 from agent import metrics
 from agent.requests import parse, initialize, claim_with_issue, finish, recover, pending, delivered
 from agent.preflight import inspect
+from agent.registry import verify_available
 
 BASE = "https://api.github.com/repos/esabea/urbita-cd"
 LOG = logging.getLogger("urbita-cd")
@@ -50,6 +51,7 @@ def poll(token, key, directory, db):
             if not claim_with_issue(db, request, int(issue['number'])):
                 continue
             try:
+                verify_available(request["image"])
                 inspect(directory, request["image"])
                 result = "Dry-run passed. No deployment performed."
                 metrics.increment("urbita_cd_dry_runs_success_total")
