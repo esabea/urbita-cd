@@ -1,0 +1,76 @@
+name: Finance production preflight
+on:
+  workflow_dispatch:
+    inputs:
+      build_tag:
+        description: "CI tag build/production/RUN_ID-ATTEMPT"
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: urbita-finance-production-cd
+  cancel-in-progress: false
+jobs:
+  validate:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/validate.yml
+    with:
+      build_tag: ${{ inputs.build_tag }}
+    secrets:
+      CD_FINANCE_READ_TOKEN: ${{ secrets.CD_FINANCE_READ_TOKEN }}
+  preflight:
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: production
+    steps:
+      - name: Read-only VPS inspection
+        env:
+          IMAGE: ${{ needs.validate.outputs.image }}
+          SERVER_HOST: ${{ secrets.SERVER_HOST }}
+          SERVER_USER: ${{ secrets.SERVER_USER }}
+          SERVER_SSH_KEY: ${{ secrets.SERVER_SSH_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+          SERVER_PORT: ${{ vars.SERVER_PORT || '22' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${SERVER_HOST:?}" "${SERVER_USER:?}" "${SERVER_SSH_KEY:?}" "${SSH_KNOWN_HOSTS:?}"
+          [[ "$IMAGE" =~ ^ghcr\.io/esabea/urbita-finance@sha256:[a-f0-9]{64}$ ]]
+          [[ "$SERVER_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]]
+          [[ "$SERVER_USER" =~ ^[a-zA-Z_][a-zA-Z0-9_-]*$ ]]
+          [[ "$SERVER_PORT" =~ ^[0-9]{1,5}$ ]]
+          (( 10#$SERVER_PORT >= 1 && 10#$SERVER_PORT <= 65535 ))
+          umask 077
+          ssh_dir=$(mktemp -d)
+          trap 'rm -rf "$ssh_dir"' EXIT
+          printf '%s\n' "$SERVER_SSH_KEY" > "$ssh_dir/key"
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          ssh -T -i "$ssh_dir/key" -o BatchMode=yes -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes -o "UserKnownHostsFile=$ssh_dir/known_hosts" \
+            -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=20 \
+            -p "$SERVER_PORT" "$SERVER_USER@$SERVER_HOST" "bash -s -- '$IMAGE'" <<'REMOTE'
+          set -euo pipefail
+          export IMAGE="$1"
+          cd /opt/urbita-finance/production
+          test -r .env
+          test -r compose.yaml
+          test -r secrets/migration.env
+          compose=(docker compose --project-name urbita-finance-production --env-file .env -f compose.yaml)
+          "${compose[@]}" config --quiet
+          services=$("${compose[@]}" config --services)
+          grep -Fxq finance <<< "$services"
+          grep -Fxq importer <<< "$services"
+          for service in finance importer; do
+            id=$("${compose[@]}" ps -q "$service")
+            [[ "$id" =~ ^[a-f0-9]{12,64}$ ]]
+            docker inspect --format '{{.Name}} {{.Image}} {{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}no-healthcheck{{end}}' "$id"
+            [[ "$(docker inspect --format '{{.State.Status}}' "$id")" == running ]]
+            if [[ "$service" == finance ]]; then
+              [[ "$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{end}}' "$id")" == healthy ]]
+            fi
+          done
+          df -h .
+          echo 'Read-only preflight completed; no deployment performed.'
+          REMOTE
