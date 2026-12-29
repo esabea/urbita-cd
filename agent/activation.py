@@ -1,5 +1,7 @@
 """Local activation primitive; deliberately not wired to the queue."""
 import os
+import json
+import tempfile
 import re
 import subprocess
 from pathlib import Path
@@ -11,8 +13,8 @@ def activate(directory: Path, image: str, image_id: str, *, approved_image: str)
     if approved_image != image or not re.fullmatch(r"sha256:[a-f0-9]{64}", image_id):
         raise ValueError("Explicit approval and staged image ID required")
     env = dict(os.environ, IMAGE=image)
-    compose = ["docker", "compose", "--project-name", "urbita-finance-production",
-               "--env-file", ".env", "-f", "compose.yaml"]
+    compose = ["docker", "compose", "--project-name", "urbita-finance",
+               "--profile", "prepared", "--env-file", ".env", "-f", "compose.yaml"]
     def run(args, timeout=60):
         result = subprocess.run(args, cwd=directory, env=env, capture_output=True,
                                 text=True, timeout=timeout, check=False)
@@ -21,7 +23,21 @@ def activate(directory: Path, image: str, image_id: str, *, approved_image: str)
         return result.stdout.strip()
     if run(["docker", "image", "inspect", "--format", "{{.Id}}", image]) != image_id:
         raise RuntimeError("Staged image identity mismatch")
-    run(compose + ["config", "--quiet"])
+    # Persist the image override so future Compose operations retain the release.
+    override = directory / "cd-image.compose.yaml"
+    fd, temporary = tempfile.mkstemp(prefix=".cd-image-", dir=directory)
+    try:
+        with os.fdopen(fd, "w") as stream:
+            json.dump({"services": {s: {"image": image} for s in ("finance", "importer")}}, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+        compose += ["-f", temporary]
+        run(compose + ["config", "--quiet"])
+        os.replace(temporary, override)
+        compose[-1] = str(override)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
     # Stop importer first so it cannot work against a transitioning API.
     run(compose + ["stop", "importer"], timeout=180)
     run(compose + ["up", "-d", "--no-deps", "--no-build", "--pull", "never",
