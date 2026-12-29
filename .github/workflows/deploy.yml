@@ -1,4 +1,4 @@
-name: Finance production request validation
+name: Finance production dry-run request
 on:
   workflow_dispatch:
     inputs:
@@ -16,3 +16,26 @@ jobs:
       build_tag: ${{ inputs.build_tag }}
     secrets:
       CD_FINANCE_READ_TOKEN: ${{ secrets.CD_FINANCE_READ_TOKEN }}
+  publish:
+    needs: validate
+    if: github.ref == 'refs/heads/main' && needs.validate.outputs.image != ''
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Publish authenticated request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CD_REQUEST_KEY: ${{ secrets.CD_REQUEST_KEY }}
+          IMAGE: ${{ needs.validate.outputs.image }}
+        run: |
+          set -euo pipefail
+          umask 077
+          python3 -m agent.publish > "$RUNNER_TEMP/cd-request.json"
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "CD dry-run $GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --body-file "$RUNNER_TEMP/cd-request.json"
+          rm -f "$RUNNER_TEMP/cd-request.json"
