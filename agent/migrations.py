@@ -1,5 +1,7 @@
 """Explicit migration gate; not connected to the production request worker."""
 import os
+import json
+import tempfile
 import re
 import subprocess
 from pathlib import Path
@@ -15,15 +17,18 @@ def upgrade(directory: Path, candidate: str, *, approved_image: str,
     secrets = directory / "secrets/migration.env"
     if not secrets.is_file() or not os.access(secrets, os.R_OK):
         raise ValueError("Migration credentials unavailable")
-    compose = ["docker", "compose", "--project-name", "urbita-finance-production",
-               "--env-file", ".env", "-f", "compose.yaml"]
-    env = dict(os.environ, IMAGE=candidate)
-    result = subprocess.run(
-        compose + ["run", "--rm", "--no-deps", "--pull", "never",
-                   "--env-from-file", "secrets/migration.env",
-                   "finance", "alembic", "upgrade", "head"],
-        cwd=directory, env=env, stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL, timeout=600, check=False)
+    if not (directory / "migration.compose.yaml").is_file():
+        raise ValueError("Migration Compose file unavailable")
+    compose = ["docker", "compose", "--project-name", "urbita-finance-migration",
+               "-f", "migration.compose.yaml"]
+    with tempfile.TemporaryDirectory(prefix="urbita-migration-") as root:
+        override = Path(root) / "image.json"
+        override.write_text(json.dumps({"services": {"migration": {"image": candidate}}}))
+        result = subprocess.run(
+            compose + ["-f", str(override), "run", "--rm", "--no-deps", "--pull", "never",
+                       "migration", "alembic", "upgrade", "head"],
+            cwd=directory, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, timeout=600, check=False)
     if result.returncode:
         raise RuntimeError("Migration failed; manual database reconciliation required")
 
