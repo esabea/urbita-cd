@@ -12,9 +12,10 @@ from agent.migrations import require_no_migration
 from agent.activation import activate
 from agent.health import check
 from agent.rollback import rollback
+from agent.revisions import probe
 
 def execute(directory, candidate, run_id, attempt, *, journal, approved_image,
-            backup_directory, pg_service, pg_database, revision_probe):
+            backup_directory, pg_service, pg_database, revision_probe=probe):
     """revision_probe must independently read live DB and image heads.
     Returns (database revisions, previous heads, candidate heads).
     No schema changes are allowed in this pilot.
