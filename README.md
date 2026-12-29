@@ -17,3 +17,7 @@ El workflow Validate Finance production release valida una etiqueta build/produc
 ## Antes de habilitar despliegue
 
 Inspeccionar configuración real sin mostrar secretos, verificar host key SSH y permisos GHCR, conservar imagen anterior (no ejecutar prune), comprobar compatibilidad de esquema y backup, y validar salud de finance e importer. Dry-run por defecto. Despliegue real requiere autorización explícita.
+
+## Preflight manual
+
+Ejecutar Finance production preflight desde main con una etiqueta de construcción válida. Es exclusivamente de lectura; no existe todavía opción de aplicar cambios. Configurar CD_FINANCE_READ_TOKEN como secreto de repositorio (Contents y Actions read sobre Finance), y en el environment production SERVER_HOST, SERVER_USER, SERVER_SSH_KEY y SSH_KNOWN_HOSTS; SERVER_PORT es variable opcional (22). Verificar huella SSH por canal independiente y limitar permisos de la cuenta. El preflight valida Compose sin imprimir su configuración, comprueba los dos contenedores y la salud de finance, y muestra espacio disponible. No verifica todavía acceso GHCR, salud funcional del importer ni compatibilidad de migraciones. No se debe interpretar como autorización para desplegar.
