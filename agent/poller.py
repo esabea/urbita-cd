@@ -51,6 +51,8 @@ def poll(token, key, directory, db):
             if not claim_with_issue(db, request, int(issue['number'])):
                 continue
             try:
+                if request["mode"] != "dry-run":
+                    raise ValueError("Effective deployment disabled")
                 verify_available(request["image"])
                 deployment = plan(directory, request["image"])
                 result = ("Dry-run passed. No deployment performed.\n"
