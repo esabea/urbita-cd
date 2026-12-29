@@ -1,0 +1,39 @@
+name: Validate API staging release
+on:
+  workflow_dispatch:
+    inputs:
+      build_tag:
+        description: "CI tag build/staging/RUN_ID-ATTEMPT"
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  validate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Verify recorded staging release
+        env:
+          GH_TOKEN: ${{ secrets.CD_API_READ_TOKEN }}
+          BUILD_TAG: ${{ inputs.build_tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$BUILD_TAG" =~ ^build/staging/([0-9]+)-([0-9]+)$ ]]
+          run_id="${BASH_REMATCH[1]}"
+          attempt="${BASH_REMATCH[2]}"
+          repo=esabea/urbita-api
+          ref=$(gh api "repos/$repo/git/ref/tags/$BUILD_TAG")
+          [[ "$(jq -r '.object.type' <<< "$ref")" == tag ]]
+          tag=$(gh api "repos/$repo/git/tags/$(jq -er '.object.sha' <<< "$ref")")
+          [[ "$(jq -r '.object.type' <<< "$tag")" == commit ]]
+          commit=$(jq -er '.object.sha' <<< "$tag")
+          run=$(gh api "repos/$repo/actions/runs/$run_id/attempts/$attempt")
+          jq -e --arg commit "$commit" '.head_sha == $commit and .head_branch == "develop" and .conclusion == "success" and (.event == "push" or .event == "workflow_dispatch")' <<< "$run" >/dev/null
+          image=$(jq -er '.message' <<< "$tag" | sed -n 's/^Published image: //p')
+          [[ "$image" =~ ^ghcr\.io/esabea/urbita-api@sha256:[a-f0-9]{64}$ ]]
+          printf 'Validated staging candidate: %s\n' "$image" >> "$GITHUB_STEP_SUMMARY"
+          printf 'Commit: %s\n' "$commit" >> "$GITHUB_STEP_SUMMARY"
+          printf 'No deployment performed.\n' >> "$GITHUB_STEP_SUMMARY"
