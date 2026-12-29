@@ -6,6 +6,7 @@ import logging
 from pathlib import Path
 from urllib.request import Request, urlopen
 from agent.auth import verify
+from agent import metrics
 from agent.requests import parse, claim
 from agent.preflight import inspect
 
@@ -50,8 +51,10 @@ def poll(token, key, directory, db):
             try:
                 inspect(directory, request["image"])
                 result = "Dry-run passed. No deployment performed."
+                metrics.increment("urbita_cd_dry_runs_success_total")
             except Exception:
                 result = "Dry-run failed. Inspect local agent logs and configuration."
+                metrics.increment("urbita_cd_dry_runs_failure_total")
                 LOG.error("Preflight failed for issue %s", issue["number"])
             try:
                 api(f"/issues/{int(issue['number'])}/comments", token, {"body": result})
@@ -68,10 +71,15 @@ def main():
     db = Path(os.environ["CD_STATE_DB"])
     if len(key) < 32 or not directory.is_absolute() or not db.is_absolute():
         raise ValueError("Invalid agent configuration")
+    port = int(os.environ.get("CD_METRICS_PORT", "0"))
+    if port:
+        metrics.start(port)
     while True:
         try:
             poll(token, key, directory, db)
+            metrics.poll_success()
         except Exception:
+            metrics.increment("urbita_cd_github_errors_total")
             LOG.error("Queue polling failed; retrying")
         time.sleep(30)
 
