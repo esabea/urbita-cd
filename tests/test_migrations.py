@@ -29,3 +29,13 @@ class MigrationTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 upgrade(directory, IMAGE, approved_image=IMAGE,
                         backup_verified=True, backward_compatible=True)
+
+
+    def test_revision_gate(self):
+        from agent.migrations import require_no_migration
+        self.assertEqual(require_no_migration(["abc"], ["abc"]), "abc")
+        with self.assertRaises(RuntimeError):
+            require_no_migration(["abc"], ["def"])
+        for invalid in ([], ["a", "b"], [None], "abc", ["a b"]):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                require_no_migration(invalid, ["abc"])
