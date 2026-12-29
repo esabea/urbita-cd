@@ -1,16 +1,17 @@
 # Urbita CD
 
-Production-only pull-based deployment agent for Contabo. Pilot: Finance. No SSH from Actions, no production mutation enabled.
+Production-only pull-based deployment agent for Contabo. Pilot: Finance. No SSH from Actions. Dry-run only.
 
-## Current implementation
+## Flow
 
-- validate.yml checks immutable Finance release metadata from successful main CI.
-- deploy.yml only invokes release validation; it does not yet enqueue requests.
-- agent/preflight.py performs local read-only Compose checks.
-- agent-ci.yml runs initial unit tests.
+validate.yml checks immutable Finance release metadata from successful main CI. deploy.yml publishes a signed issue after validation. The agent polls GitHub every 30 seconds, verifies HMAC and successful manual main workflow provenance, checks expiry and claims each run/attempt in SQLite before local Compose inspection. It posts a result comment. No automatic replay.
 
-Run locally with python -m agent.preflight --directory ABSOLUTE_COMPOSE_DIRECTORY --image VERIFIED_DIGEST. Confirm the real directory and Compose project before use. The project name currently follows the existing Finance repository contract (urbita-finance-production).
+## Installation (not yet validated on Contabo)
 
-## Next steps
+Confirm the actual Compose directory and project name first. From a trusted separate checkout, run sudo bash deploy/install.sh /opt/apps/urbita-cd (or /opt/urbita-cd, according to actual layout). The installer does not start or enable the service. Configure /etc/urbita-cd/agent.env as root (0600). Set CD_QUEUE_TOKEN (Issues read/write and Actions read on urbita-cd), CD_REQUEST_KEY (same high-entropy secret as the protected GitHub production environment), CD_FINANCE_DIRECTORY and CD_STATE_DB. Configure CD_FINANCE_READ_TOKEN in GitHub with Finance Contents and Actions read. Restrict production environment and main branch access. Verify service user permissions to read required Compose files without broadening secret access. Docker group membership is effectively root-equivalent; systemd hardening is not a security boundary against Docker access.
 
-Authenticated pull queue with independently verified workflow provenance, expiry and replay protection; persistent state; systemd installation with configurable path; GHCR verification; functional importer checks; migration safety and rollback. No deployment until these controls are validated. Docker access is privileged. Do not expose a public listener or accept arbitrary commands.
+After explicit review, systemctl enable --now urbita-cd.service. Inspect journalctl -u urbita-cd.service. Do not start before configuration is verified.
+
+## Pending
+
+Durable result delivery, issue closure, recovery of interrupted claims, GHCR verification, importer functional health, migration safety, rollback, metrics, Telegram and integration tests. No real deployment is enabled. Existing Finance CI still has its legacy SSH preparation step.
