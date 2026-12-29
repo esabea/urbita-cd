@@ -1,4 +1,6 @@
 import unittest
+import tempfile
+import json
 from pathlib import Path
 from unittest.mock import patch
 from agent.activation import activate
@@ -28,7 +30,11 @@ class ActivationTests(unittest.TestCase):
                 value = "c"*64
             return CompletedProcess(args, 0, stdout=value)
         run.side_effect = execute
-        activate(Path("/opt/finance"), IMAGE, ID, approved_image=IMAGE)
+        with tempfile.TemporaryDirectory() as root:
+            activate(Path(root), IMAGE, ID, approved_image=IMAGE)
+            override = json.loads((Path(root) / "cd-image.compose.yaml").read_text())
+            self.assertEqual(override["services"]["finance"]["image"], IMAGE)
+            self.assertEqual(override["services"]["importer"]["image"], IMAGE)
         commands = [c.args[0] for c in run.call_args_list]
         self.assertEqual(commands[2][-2:], ["stop", "importer"])
         self.assertEqual(commands[3][-1], "finance")
