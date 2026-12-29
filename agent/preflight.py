@@ -12,29 +12,19 @@ def inspect(directory: Path, image: str):
         raise ValueError("Invalid Finance digest")
     if not directory.is_absolute():
         raise ValueError("Absolute Compose directory required")
-    for name in (".env", "compose.yaml", "secrets/migration.env"):
-        if not (directory / name).is_file():
-            raise ValueError("Missing required file: " + name)
-    env = dict(os.environ, IMAGE=image)
-    compose = ["docker", "compose", "--project-name", "urbita-finance",
-               "--profile", "prepared", "--env-file", ".env", "-f", "compose.yaml"]
-    override = directory / "cd-image.compose.yaml"
-    if override.is_file():
-        compose += ["-f", str(override)]
     def run(args):
-        result = subprocess.run(args, cwd=directory, env=env, capture_output=True,
+        result = subprocess.run(args, capture_output=True,
                                 text=True, timeout=60, check=False)
         if result.returncode:
             raise RuntimeError("Docker inspection failed")
         return result.stdout.strip()
-    run(compose + ["config", "--quiet"])
-    services = run(compose + ["config", "--services"]).splitlines()
     for service in ("finance", "importer"):
-        if service not in services:
-            raise ValueError("Missing service: " + service)
-        cid = run(compose + ["ps", "-q", service])
+        cid = run(["docker", "ps", "-q", "--filter", "label=com.docker.compose.project=urbita-finance", "--filter", "label=com.docker.compose.service=" + service])
         if not re.fullmatch(r"[a-f0-9]{12,64}", cid):
             raise ValueError("Expected one running container: " + service)
+        working_dir = run(["docker", "inspect", "--format", '{{index .Config.Labels "com.docker.compose.project.working_dir"}}', cid])
+        if working_dir != str(directory):
+            raise ValueError("Unexpected Compose working directory")
         status = run(["docker", "inspect", "--format", "{{.State.Status}}", cid])
         if status != "running":
             raise ValueError("Container not running: " + service)
