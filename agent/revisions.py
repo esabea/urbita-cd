@@ -5,7 +5,7 @@ import subprocess
 from agent.deployment import REFERENCE
 
 HEADS = "import json; from alembic.config import Config; from alembic.script import ScriptDirectory; print(json.dumps(ScriptDirectory.from_config(Config('/opt/urbita-finance/alembic.ini')).get_heads()))"
-CURRENT = "import json; from sqlalchemy import text; from urbita_finance.db import engine; c=engine.connect(); print(json.dumps(list(c.execute(text('SELECT version_num FROM alembic_version')).scalars()))); c.close()"
+CURRENT = "SELECT coalesce(json_agg(version_num), '[]'::json) FROM public.alembic_version"
 
 def probe(directory, deployment, staged):
     def run(args):
@@ -29,9 +29,8 @@ def probe(directory, deployment, staged):
         heads.append(revisions(["run","--rm","--pull","never","--network","none",
                                 "--read-only","--cap-drop","ALL","--entrypoint","python",
                                 image_id,"-c",HEADS]))
-    # Use a running Finance container, or fail closed if unavailable.
-    cid = run(["ps","-q","--filter","label=com.docker.compose.project=urbita-finance","--filter","label=com.docker.compose.service=finance"])
-    if not re.fullmatch(r"[a-f0-9]{12,64}",cid):
-        raise RuntimeError("Finance container unavailable for database probe")
-    current = revisions(["exec",cid,"python","-c",CURRENT])
+    # Query the verified database independently of Finance container availability.
+    current = revisions(["exec", "vps-services-postgres-1", "psql", "-X",
+                         "--no-password", "-U", "services_admin", "-d", "finance",
+                         "-At", "-v", "ON_ERROR_STOP=1", "-c", CURRENT])
     return current, heads[0], heads[1]
