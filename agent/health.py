@@ -16,8 +16,8 @@ def check(directory: Path, image: str, image_id: str, observation_seconds=30):
     if not 0 <= observation_seconds <= 300:
         raise ValueError("Invalid observation interval")
     env = dict(os.environ, IMAGE=image)
-    compose = ["docker", "compose", "--project-name", "urbita-finance-production",
-               "--env-file", ".env", "-f", "compose.yaml"]
+    compose = ["docker", "compose", "--project-name", "urbita-finance",
+               "--profile", "prepared", "--env-file", ".env", "-f", "compose.yaml"]
     def run(args):
         result = subprocess.run(args, cwd=directory, env=env, capture_output=True,
                                 text=True, timeout=30, check=False)
