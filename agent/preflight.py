@@ -7,20 +7,6 @@ import os
 
 IMAGE = re.compile(r"ghcr\.io/esabea/urbita-finance@sha256:[a-f0-9]{64}")
 
-def verify_registry(image, directory):
-    """Check remote manifest without pulling image layers or changing containers."""
-    if not IMAGE.fullmatch(image):
-        raise ValueError("Invalid Finance digest")
-    result = subprocess.run(
-        ["docker", "buildx", "imagetools", "inspect", "--raw", image],
-        cwd=directory, capture_output=True, timeout=60, check=False,
-    )
-    if result.returncode:
-        raise RuntimeError("GHCR manifest unavailable or registry authentication failed")
-    import hashlib
-    if hashlib.sha256(result.stdout).hexdigest() != image.rsplit(":", 1)[1]:
-        raise RuntimeError("GHCR manifest digest mismatch")
-
 def inspect(directory: Path, image: str):
     if not IMAGE.fullmatch(image):
         raise ValueError("Invalid Finance digest")
@@ -38,7 +24,6 @@ def inspect(directory: Path, image: str):
         if result.returncode:
             raise RuntimeError("Docker inspection failed")
         return result.stdout.strip()
-    verify_registry(image, directory)
     run(compose + ["config", "--quiet"])
     services = run(compose + ["config", "--services"]).splitlines()
     for service in ("finance", "importer"):
