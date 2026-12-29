@@ -30,7 +30,7 @@ def probe(directory, deployment, staged):
                                 "--read-only","--cap-drop","ALL","--entrypoint","python",
                                 image_id,"-c",HEADS]))
     # Use a running Finance container, or fail closed if unavailable.
-    cid = run(["ps","-q","--filter","label=com.docker.compose.project=urbita-finance-production","--filter","label=com.docker.compose.service=finance"])
+    cid = run(["ps","-q","--filter","label=com.docker.compose.project=urbita-finance","--filter","label=com.docker.compose.service=finance"])
     if not re.fullmatch(r"[a-f0-9]{12,64}",cid):
         raise RuntimeError("Finance container unavailable for database probe")
     current = revisions(["exec",cid,"python","-c",CURRENT])
