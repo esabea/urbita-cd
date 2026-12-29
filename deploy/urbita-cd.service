@@ -1,0 +1,25 @@
+[Unit]
+Description=Urbita CD pull-based dry-run agent
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=simple
+User=urbita-cd
+Group=urbita-cd
+SupplementaryGroups=docker
+WorkingDirectory=@INSTALL_DIR@
+EnvironmentFile=/etc/urbita-cd/agent.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 -m agent.poller
+Restart=on-failure
+RestartSec=10
+UMask=0077
+StateDirectory=urbita-cd
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target
