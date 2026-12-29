@@ -11,8 +11,8 @@ REFERENCE = re.compile(r"ghcr\.io/esabea/urbita-finance@sha256:[a-f0-9]{64}")
 def plan(directory: Path, candidate: str):
     inspect(directory, candidate)
     env = dict(os.environ, IMAGE=candidate)
-    compose = ["docker", "compose", "--project-name", "urbita-finance-production",
-               "--env-file", ".env", "-f", "compose.yaml"]
+    compose = ["docker", "compose", "--project-name", "urbita-finance",
+               "--profile", "prepared", "--env-file", ".env", "-f", "compose.yaml"]
     def run(args):
         result = subprocess.run(args, cwd=directory, env=env, capture_output=True,
                                 text=True, timeout=60, check=False)
