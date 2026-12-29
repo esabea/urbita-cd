@@ -1,5 +1,16 @@
 name: Validate Finance production release
 on:
+  workflow_call:
+    inputs:
+      build_tag:
+        required: true
+        type: string
+    secrets:
+      CD_FINANCE_READ_TOKEN:
+        required: true
+    outputs:
+      image:
+        value: ${{ jobs.validate.outputs.image }}
   workflow_dispatch:
     inputs:
       build_tag:
@@ -13,8 +24,11 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      image: ${{ steps.release.outputs.image }}
     steps:
-      - name: Verify recorded production release
+      - id: release
+        name: Verify recorded production release
         env:
           GH_TOKEN: ${{ secrets.CD_FINANCE_READ_TOKEN }}
           BUILD_TAG: ${{ inputs.build_tag }}
@@ -36,4 +50,5 @@ jobs:
           [[ "$image" =~ ^ghcr\.io/esabea/urbita-finance@sha256:[a-f0-9]{64}$ ]]
           printf 'Validated production candidate: %s\n' "$image" >> "$GITHUB_STEP_SUMMARY"
           printf 'Commit: %s\n' "$commit" >> "$GITHUB_STEP_SUMMARY"
+          printf 'image=%s\n' "$image" >> "$GITHUB_OUTPUT"
           printf 'No deployment performed.\n' >> "$GITHUB_STEP_SUMMARY"
