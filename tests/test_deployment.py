@@ -12,7 +12,7 @@ class DeploymentTests(unittest.TestCase):
         new = "ghcr.io/esabea/urbita-finance@sha256:" + "b"*64
         def response(args, **kwargs):
             from types import SimpleNamespace
-            output = json.dumps({"Config":{"Image":old},"Image":"sha256:"+"c"*64}) if args[1]=="inspect" else "d"*64
+            output = old if "{{.Config.Image}}" in args else ("sha256:"+"c"*64 if "{{.Image}}" in args else "d"*64)
             return SimpleNamespace(returncode=0, stdout=output)
         run.side_effect = response
         result = plan(Path("/opt/apps/finance"), new)
