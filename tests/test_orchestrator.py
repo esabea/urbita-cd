@@ -31,7 +31,7 @@ class OrchestratorTests(unittest.TestCase):
     def deploy(self, run_id=1):
         return execute(self.directory,NEW,run_id,1,journal=self.journal,
                        approved_image=NEW,backup_directory=self.directory,
-                       pg_service="finance",pg_database="finance",revision_probe=self.probe)
+                       pg_service="finance",pg_database="urbita",revision_probe=self.probe)
 
     def state(self):
         with sqlite3.connect(self.journal) as db:
