@@ -56,3 +56,9 @@ Initial local validation: 103 unit tests passed; the opt-in integration test wit
 ### Auth ACTIVATE (isolated fixture only)
 
 Set `CD_REAL_AUTH_ACTIVATE=1` and `CD_REAL_AUTH_SESSIONS=1` in addition to the real Auth PREPARE test flags to exercise candidate HTTP readiness, schema and signing compatibility, stable container identity, isolated replacement, and mobile/web session renewal across official images. The fixture uses synthetic sessions and does not contact Firebase. Replacement requires an explicitly labelled previous container on the exact internal network. The candidate is removed after observation; the previous fixture remains stopped. This is not a production Compose deployment. Failure recovery, durable activation records, reconciliation and queue integration remain disabled pending later blocks. No shared identity schema is restored.
+
+### Auth ROLLBACK (isolated fixture only)
+
+Set `CD_REAL_AUTH_ROLLBACK=1` together with the PREPARE, ACTIVATE and SESSIONS integration flags. The rollback validates the approved previous image, local rollback tag, container identity and isolated network before restarting the retained fixture. HTTP readiness and the read-only database/JWKS compatibility probe must pass. Activation failures after stopping the previous fixture trigger recovery; the original activation error remains a failure even if recovery succeeds. Recovery failure is reported separately. Real-image tests inject a compatibility failure and verify recovery, and rotate mobile and web refresh tokens across candidate activation and rollback. No database restoration or shared identity migration is performed.
+
+This is not production Compose rollback. Recovery requires the retained container; deletion, interrupted operations, ambiguous Docker command outcomes, durable recovery state and queue reconciliation are not covered by this block. Production execution remains disabled.

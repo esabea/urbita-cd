@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 from agent.auth_activation import activate_fixture
+from agent.auth_rollback import rollback_fixture
 from agent.auth_prepare import prepare_auth
 from agent.auth_prepare_state import load_preparation
 from agent.auth_probe import compare_images, probe_image
@@ -86,7 +87,7 @@ class RealAuthIntegration(unittest.TestCase):
             if os.getenv("CD_REAL_AUTH_SESSIONS") == "1":
                 import json
                 def start_session_service(image):
-                    cid = docker("run", "-d", "--pull", "never", "--network", network, "--env-file", str(env), "--mount", f"type=bind,src={keys},dst=/run/secrets,readonly", image)
+                    cid = docker("run", "-d", "--pull", "never", "--network", network, "--label", "urbita.cd.auth.fixture=" + docker("network", "inspect", "--format", "{{.Id}}", network), "--env-file", str(env), "--mount", f"type=bind,src={keys},dst=/run/secrets,readonly", image)
                     self.addCleanup(lambda: subprocess.run(["docker", "rm", "-fv", cid], capture_output=True, timeout=30))
                     for _ in range(30):
                         try:
@@ -116,11 +117,18 @@ print(json.dumps(dict(user=str(u),device=str(d),sid=str(sid),mobile=mobile,web=w
                 credentials = docker("exec", previous, "python", "-c", seed)
                 verify = """
 import json,sys,urllib.request
+from http.cookies import SimpleCookie
 from urbita_auth.config import settings
 c=json.loads(sys.argv[1]); base='http://127.0.0.1:8000'
 def call(path,headers=None,data=None):
     req=urllib.request.Request(base+path,data=data,headers=headers or {})
-    with urllib.request.urlopen(req,timeout=10) as r: return json.load(r)
+    with urllib.request.urlopen(req,timeout=10) as r:
+        result=json.load(r)
+        if path.endswith("/web/refresh"):
+            cookies=SimpleCookie()
+            for header in r.headers.get_all("Set-Cookie",[]): cookies.load(header)
+            result["rotated_web"]=cookies[settings.web_refresh_cookie_name].value
+        return result
 def check(token,sid):
     v=call('/api/v1/internal/auth/session',{'Authorization':'Bearer '+token}); assert v['user_id']==c['user'] and v['device_id']==c['device'] and v['web_session_id']==sid
 check(c['access'],None); check(c['web_access'],c['sid'])
@@ -129,14 +137,19 @@ if sys.argv[2]=='rotate':
     csrf='fixture-csrf'; headers={'Cookie':settings.web_refresh_cookie_name+'='+c['web']+'; '+settings.web_csrf_cookie_name+'='+csrf,'X-CSRF-Token':csrf}
     call('/api/v1/users/auth/web/activity',headers,b'')
     w=call('/api/v1/users/auth/web/refresh',headers,b''); check(w['access_token'],c['sid'])
-print('session continuity verified')
+    c.update(mobile=m['refresh_token'],web=w['rotated_web'],access=m['access_token'],web_access=w['access_token'])
+    print(json.dumps(c))
+else:
+    print('session continuity verified')
 """
                 self.assertEqual(docker("exec", previous, "python", "-c", verify, credentials, "check"), "session continuity verified")
                 docker("stop", previous)
                 candidate = start_session_service(new)
-                self.assertEqual(docker("exec", candidate, "python", "-c", verify, credentials, "rotate"), "session continuity verified")
+                rotated_credentials = docker("exec", candidate, "python", "-c", verify, credentials, "rotate")
+                self.assertIn("mobile", json.loads(rotated_credentials))
                 docker("rm", "-fv", candidate)
-                docker("rm", "-fv", previous)
+                if os.getenv("CD_REAL_AUTH_ROLLBACK") != "1":
+                    docker("rm", "-fv", previous)
 
             if os.environ.get("CD_REAL_AUTH_PREPARE") == "1":
                 project = "urbita-auth"
@@ -180,6 +193,30 @@ print('session continuity verified')
                     replaced = activate_fixture(state, run_id, 1, approved_image=request["image"], previous_fixture_id=previous_id, **fixture)
                     self.assertTrue(replaced["fixture_replaced"])
                     self.assertEqual(docker("inspect", "--format", "{{.State.Status}}", previous_id), "exited")
+                    if os.getenv("CD_REAL_AUTH_ROLLBACK") == "1":
+                        rollback_id = docker("run", "-d", "--pull", "never", "--network", network, "--label", "urbita.cd.auth.fixture=" + nid, "--env-file", str(env), "--mount", f"type=bind,src={keys},dst=/run/secrets,readonly", old)
+                        self.addCleanup(docker, "rm", "-fv", rollback_id)
+                        docker("stop", rollback_id)
+                        recovered = rollback_fixture(state, run_id, 1, network=network, previous_fixture_id=rollback_id, approved_image=os.environ["PREVIOUS_IMAGE"])
+                        self.assertEqual(recovered["status"], "fixture_rollback_validated")
+                        self.assertFalse(recovered["database_restored"])
+                        from unittest.mock import patch
+                        with patch("agent.auth_activation.require_compatible", side_effect=RuntimeError("injected compatibility failure")):
+                            with self.assertRaisesRegex(RuntimeError, "injected compatibility failure"):
+                                activate_fixture(state, run_id, 1, approved_image=request["image"], previous_fixture_id=rollback_id, observation_seconds=0, **fixture)
+                        self.assertEqual(docker("inspect", "--format", "{{.State.Status}}", rollback_id), "running")
+                        docker("exec", rollback_id, "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health',timeout=3).close()")
+
+                        if os.getenv("CD_REAL_AUTH_SESSIONS") == "1":
+                            restored = rollback_fixture(state, run_id, 1, network=network, previous_fixture_id=previous, approved_image=os.environ["PREVIOUS_IMAGE"])
+                            self.assertEqual(restored["status"], "fixture_rollback_validated")
+                            self.assertEqual(docker("exec", previous, "python", "-c", verify, credentials, "check"), "session continuity verified")
+                            renewed = json.loads(docker("exec", previous, "python", "-c", verify, rotated_credentials, "rotate"))
+                            self.assertNotEqual(renewed["mobile"], json.loads(rotated_credentials)["mobile"])
+                            self.assertNotEqual(renewed["web"], json.loads(rotated_credentials)["web"])
+                            docker("rm", "-fv", previous)
+
+
 
             for field, value in (("AUTH_SIGNING_KEY_ID", "changed"), ("AUTH_ISSUER", "https://other.invalid"), ("AUTH_AUDIENCE", "changed")):
                 with self.subTest(field=field):
