@@ -111,6 +111,23 @@ class OrchestratorTests(unittest.TestCase):
         self.assertEqual(self.state(),"manual_recovery")
         with self.assertRaises(RuntimeError): self.deploy(2)
 
+    def test_interrupted_preparation_allows_new_request(self):
+        self.m["restore"].side_effect = KeyboardInterrupt
+        with self.assertRaises(KeyboardInterrupt): self.deploy()
+        self.assertEqual(self.state(),"restoring")
+        self.m["restore"].side_effect = None
+        self.assertEqual(self.deploy(2),"completed")
+        self.assertEqual(self.state(),"preparation_failed")
+        self.m["activate"].assert_called_once()
+
+    def test_interrupted_preparation_cannot_replay(self):
+        self.m["backup"].side_effect = KeyboardInterrupt
+        with self.assertRaises(KeyboardInterrupt): self.deploy()
+        self.m["backup"].side_effect = None
+        with self.assertRaises(sqlite3.IntegrityError): self.deploy()
+        self.assertEqual(self.state(),"preparation_failed")
+        self.m["activate"].assert_not_called()
+
     def test_interruption(self):
         self.m["activate"].side_effect = KeyboardInterrupt
         with self.assertRaises(KeyboardInterrupt): self.deploy()
