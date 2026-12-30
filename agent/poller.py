@@ -8,7 +8,7 @@ from pathlib import Path
 from urllib.request import Request, urlopen
 from agent.auth import verify
 from agent import metrics
-from agent.requests import parse, initialize, claim_with_issue, finish, recover, pending, delivered
+from agent.requests import parse, initialize, claim_with_issue, finish, recover, pending, delivered, known_issue
 from agent.deployment import plan
 from agent.registry import verify_available
 from agent.prepare import prepare
@@ -43,6 +43,8 @@ def poll(token, key, directory, db):
         issues = api(f"/issues?state=open&per_page=100&page={page}", token)
         for issue in issues:
             if "pull_request" in issue or not issue["title"].startswith(("CD dry-run ", "CD prepare ")):
+                continue
+            if known_issue(db, int(issue["number"])):
                 continue
             try:
                 request = authorize(issue, token, key)
