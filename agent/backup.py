@@ -1,10 +1,27 @@
 """Local Finance database backup; explicit configuration, no automatic restore."""
 from agent.database_targets import FINANCE
 import hashlib
+import re
 import os
 import subprocess
 import tempfile
 from pathlib import Path
+
+def validate_archive(toc):
+    """Require the known Finance tables and their data in the archive TOC."""
+    required = {"alembic_version", "finance_accounts", "finance_connections",
+                "finance_source_state", "finance_transactions"}
+    tables = set()
+    data = set()
+    for line in toc.splitlines():
+        match = re.match(r"^\d+;\s+\d+\s+\d+\s+(TABLE DATA|TABLE)\s+(\S+)\s+(\S+)\s+", line)
+        if match:
+            kind, schema, table = match.groups()
+            if schema != FINANCE.schema:
+                raise RuntimeError("Unexpected table schema in backup")
+            (data if kind == "TABLE DATA" else tables).add(table)
+    if not required <= tables or not required <= data:
+        raise RuntimeError("Required Finance tables missing from backup")
 
 def backup(directory: Path, service: str, database: str, run_id: int, attempt: int):
     if not directory.is_absolute() or not directory.is_dir():
@@ -27,9 +44,10 @@ def backup(directory: Path, service: str, database: str, run_id: int, attempt: i
             stream.flush()
             os.fsync(stream.fileno())
         with open(temporary, "rb") as stream:
-            subprocess.run(postgres + ["pg_restore", "--list"], stdin=stream,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                           timeout=120, check=True)
+            toc = subprocess.run(postgres + ["pg_restore", "--list"], stdin=stream,
+                                 stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                 timeout=120, check=True)
+            validate_archive(toc.stdout.decode("utf-8"))
         with open(temporary, "rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()
         os.link(temporary, target)
