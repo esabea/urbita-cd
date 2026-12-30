@@ -4,11 +4,12 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+import sqlite3
+from agent.orchestrator import execute
+from agent.reconcile import reconcile
 from agent.activation import activate
-from agent.rollback import rollback
 from agent.health import check
 from agent.deployment import REFERENCE
-from agent.revisions import probe
 from agent.database_targets import DatabaseTarget
 from unittest.mock import patch
 
@@ -42,17 +43,43 @@ class RealFinanceIntegration(unittest.TestCase):
                         time.sleep(2)
                 else:
                     self.fail("Database not ready")
-                run("exec","cd-finance-db","psql","-U","services_admin","-d","urbita","-v","ON_ERROR_STOP=1","-c","CREATE SCHEMA finance; CREATE TABLE finance.alembic_version(version_num text); INSERT INTO finance.alembic_version VALUES ('0002_seo_finance');")
+                run("exec","cd-finance-db","psql","-U","services_admin","-d","urbita","-v","ON_ERROR_STOP=1","-c","\nCREATE SCHEMA finance;\nCREATE TABLE public.users (id uuid PRIMARY KEY);\nINSERT INTO public.users VALUES ('00000000-0000-0000-0000-000000000001');\nCREATE TABLE finance.alembic_version (version_num text PRIMARY KEY);\nINSERT INTO finance.alembic_version VALUES ('0002_seo_finance');\nCREATE TABLE finance.finance_connections (owner_id uuid REFERENCES public.users(id));\nCREATE TABLE finance.finance_accounts (owner_id uuid REFERENCES public.users(id));\nCREATE TABLE finance.finance_source_state (owner_id uuid REFERENCES public.users(id));\nCREATE TABLE finance.finance_transactions (id integer PRIMARY KEY);\nINSERT INTO finance.finance_connections SELECT id FROM public.users;\nINSERT INTO finance.finance_accounts SELECT id FROM public.users;\nINSERT INTO finance.finance_source_state SELECT id FROM public.users;\nINSERT INTO finance.finance_transactions VALUES (1);\n")
                 run(*compose,"up","-d","--pull","never","--wait","--wait-timeout","180")
                 check(directory,old,old_id,observation_seconds=1)
-                with patch("agent.revisions.FINANCE",DatabaseTarget("cd-finance-db","urbita","finance","services_admin")):
-                    current, previous, candidate = probe(directory,{"previous_image":old,"previous_image_id":old_id,"candidate_image":new},{"candidate_image_id":new_id})
-                self.assertEqual(current,previous)
-                self.assertEqual(current,candidate)
-                activate(directory,new,new_id,approved_image=new)
-                check(directory,new,new_id,observation_seconds=1)
-                rollback(directory,old,old_id,database_revision=current,compatible_revision=previous)
-                check(directory,old,old_id,observation_seconds=1)
+                target = DatabaseTarget("cd-finance-db","urbita","finance","services_admin")
+                journal = directory / "journal.db"
+                backups = directory / "backups"
+                backups.mkdir(mode=0o700)
+                def deploy(image, run_id):
+                    return execute(directory,image,run_id,1,journal=journal,approved_image=image,
+                                   backup_directory=backups,pg_service="finance",pg_database="urbita")
+                def state(run_id):
+                    with sqlite3.connect(journal) as db:
+                        phase, details = db.execute("SELECT phase,details FROM deployments WHERE run_id=?", (run_id,)).fetchone()
+                    self.assertTrue(json.loads(details)["backup"]["restore_tested"])
+                    return phase
+                with patch("agent.revisions.FINANCE",target), patch("agent.backup.FINANCE",target), patch("agent.restore.FINANCE",target):
+                    self.assertEqual(deploy(new,1),"completed")
+                    self.assertEqual(state(1),"completed")
+                    check(directory,new,new_id,observation_seconds=1)
+                    # Inject a failure after real activation; rollback itself is real.
+                    with patch("agent.orchestrator.check",side_effect=RuntimeError("Injected readiness failure")):
+                        self.assertEqual(deploy(old,2),"rolled_back")
+                    self.assertEqual(state(2),"rolled_back")
+                    check(directory,new,new_id,observation_seconds=1)
+                    # Interrupt after real activation, before journal completion.
+                    def interrupted(*args, **kwargs):
+                        activate(*args, **kwargs)
+                        raise KeyboardInterrupt
+                    with patch("agent.orchestrator.activate",side_effect=interrupted):
+                        with self.assertRaises(KeyboardInterrupt):
+                            deploy(old,3)
+                    self.assertEqual(state(3),"activating")
+                    self.assertEqual(reconcile(directory,journal,3,1),"completed")
+                    self.assertEqual(state(3),"completed")
+                    check(directory,old,old_id,observation_seconds=1)
+                self.assertEqual(len(list(backups.glob("*.dump"))),3)
+                self.assertFalse(run("ps","-aq","--filter","name=urbita-cd-restore-"))
             finally:
                 try:
                     run(*compose,"down","--volumes","--remove-orphans")
