@@ -1,18 +1,27 @@
-name: Validate Finance production release
+name: Validate production release
 on:
   workflow_call:
     inputs:
+      service:
+        type: string
+        default: urbita-finance
       build_tag:
         required: true
         type: string
     secrets:
       CD_FINANCE_READ_TOKEN:
-        required: true
+        required: false
+      CD_AUTH_READ_TOKEN:
+        required: false
     outputs:
       image:
         value: ${{ jobs.validate.outputs.image }}
   workflow_dispatch:
     inputs:
+      service:
+        type: choice
+        options: [urbita-finance, urbita-auth]
+        default: urbita-finance
       build_tag:
         description: "CI tag build/production/RUN_ID-ATTEMPT"
         required: true
@@ -30,7 +39,9 @@ jobs:
       - id: release
         name: Verify recorded production release
         env:
-          GH_TOKEN: ${{ secrets.CD_FINANCE_READ_TOKEN }}
+          FINANCE_TOKEN: ${{ secrets.CD_FINANCE_READ_TOKEN }}
+          AUTH_TOKEN: ${{ secrets.CD_AUTH_READ_TOKEN }}
+          SERVICE: ${{ inputs.service }}
           BUILD_TAG: ${{ inputs.build_tag }}
         shell: bash
         run: |
@@ -38,7 +49,13 @@ jobs:
           [[ "$BUILD_TAG" =~ ^build/production/([0-9]+)-([0-9]+)$ ]]
           run_id="${BASH_REMATCH[1]}"
           attempt="${BASH_REMATCH[2]}"
-          repo=esabea/urbita-finance
+          case "$SERVICE" in
+            urbita-finance) export GH_TOKEN="$FINANCE_TOKEN" ;;
+            urbita-auth) export GH_TOKEN="$AUTH_TOKEN" ;;
+            *) exit 1 ;;
+          esac
+          : "${GH_TOKEN:?Missing service read token}"
+          repo="esabea/$SERVICE"
           ref=$(gh api "repos/$repo/git/ref/tags/$BUILD_TAG")
           [[ "$(jq -r '.object.type' <<< "$ref")" == tag ]]
           tag=$(gh api "repos/$repo/git/tags/$(jq -er '.object.sha' <<< "$ref")")
@@ -47,7 +64,7 @@ jobs:
           run=$(gh api "repos/$repo/actions/runs/$run_id/attempts/$attempt")
           jq -e --arg commit "$commit" '.path == ".github/workflows/ci.yml" and .head_sha == $commit and .head_branch == "main" and .conclusion == "success" and (.event == "push" or .event == "workflow_dispatch")' <<< "$run" >/dev/null
           image=$(jq -er '.message' <<< "$tag" | sed -n 's/^Published image: //p')
-          [[ "$image" =~ ^ghcr\.io/esabea/urbita-finance@sha256:[a-f0-9]{64}$ ]]
+          [[ "$image" =~ ^ghcr\.io/esabea/${SERVICE}@sha256:[a-f0-9]{64}$ ]]
           printf 'Validated production candidate: %s\n' "$image" >> "$GITHUB_STEP_SUMMARY"
           printf 'Commit: %s\n' "$commit" >> "$GITHUB_STEP_SUMMARY"
           printf 'image=%s\n' "$image" >> "$GITHUB_OUTPUT"
