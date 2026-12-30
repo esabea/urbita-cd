@@ -25,7 +25,7 @@ def prepare(directory, request):
     current, previous, candidate = probe(directory, deployment, staged)
     target = Path("/var/lib/urbita-cd/backups/finance")
     target.mkdir(mode=0o700, parents=True, exist_ok=True)
-    archive = backup(target, "finance", "finance", request["run_id"], request["attempt"])
+    archive = backup(target, "finance", "urbita", request["run_id"], request["attempt"])
     if not archive["archive_checked"]:
         raise RuntimeError("Backup archive check failed")
     if plan(directory, image) != deployment:
