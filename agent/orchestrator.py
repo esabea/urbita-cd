@@ -1,7 +1,5 @@
 """Local orchestration pilot. Queue remains dry-run only."""
-import fcntl
 import json
-import os
 import sqlite3
 from pathlib import Path
 from agent.deployment import plan
@@ -14,6 +12,7 @@ from agent.activation import activate
 from agent.health import check
 from agent.rollback import rollback
 from agent.revisions import probe
+from agent.local_executor import deployment_lock
 
 def execute(directory, candidate, run_id, attempt, *, journal, approved_image,
             backup_directory, pg_service, pg_database, revision_probe=probe):
@@ -27,8 +26,7 @@ def execute(directory, candidate, run_id, attempt, *, journal, approved_image,
         raise ValueError("Absolute journal path required")
     if any(type(n) is not int or n <= 0 for n in (run_id, attempt)):
         raise ValueError("Invalid request identity")
-    with open(str(journal)+".lock", "a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    with deployment_lock(Path(str(journal)+".lock")):
         with sqlite3.connect(journal) as db:
             db.execute("CREATE TABLE IF NOT EXISTS deployments (run_id INTEGER, attempt INTEGER, phase TEXT, details TEXT, PRIMARY KEY(run_id,attempt))")
             # The journal lock proves no other orchestrator is still preparing.
