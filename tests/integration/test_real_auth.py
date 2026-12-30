@@ -7,6 +7,8 @@ import time
 import unittest
 from pathlib import Path
 
+from agent.auth_prepare import prepare_auth
+from agent.auth_prepare_state import load_preparation
 from agent.auth_probe import compare_images, probe_image
 from agent.auth_compatibility import require_compatible
 
@@ -80,6 +82,35 @@ class RealAuthIntegration(unittest.TestCase):
             docker("exec", db, "psql", "-U", "postgres", "-d", "urbita", "-v", "ON_ERROR_STOP=1", "-c", "INSERT INTO users (id) VALUES ('00000000-0000-0000-0000-000000000001')")
             fixture = dict(network=network, env_file=env, secrets_directory=keys)
             baseline = compare_images(old, new, **fixture)
+            if os.environ.get("CD_REAL_AUTH_PREPARE") == "1":
+                project = "urbita-auth"
+                service = "auth-prepare-" + suffix
+                run_id = int(suffix[:12], 16)
+                tag = f"urbita-cd-rollback/auth:{run_id}-1"
+                # Refuse to interfere with any existing Auth Compose service.
+                self.assertFalse(docker("ps", "-q", "--filter", "label=com.docker.compose.project=" + project, "--filter", "label=com.docker.compose.service=auth"))
+                docker("run", "-d", "--pull", "never", "--name", service,
+                       "--network", network, "--label", "com.docker.compose.project=" + project,
+                       "--label", "com.docker.compose.service=auth", "--label", "com.docker.compose.project.working_dir=" + str(root),
+                       "--health-cmd", "python -c 'pass'", "--health-interval", "1s",
+                       "--entrypoint", "python", os.environ["PREVIOUS_IMAGE"], "-c", "import time; time.sleep(600)")
+                self.addCleanup(docker, "rm", "-fv", service)
+                for _ in range(30):
+                    if docker("inspect", "--format", "{{.State.Health.Status}}", service) == "healthy":
+                        break
+                    time.sleep(1)
+                else:
+                    self.fail("Planning fixture not healthy")
+                self.addCleanup(lambda: subprocess.run(["docker", "image", "rm", tag], capture_output=True, timeout=30))
+                state = root / "prepare.db"
+                request = dict(service="urbita-auth", image=os.environ["CANDIDATE_IMAGE"], run_id=run_id, attempt=1)
+                before = docker("inspect", "--format", "{{.Id}} {{.State.StartedAt}} {{.Image}}", service)
+                result = prepare_auth(root, request, project=project, state_db=state, **fixture)
+                self.assertEqual(result["compatibility"], baseline)
+                self.assertEqual(load_preparation(state, run_id, 1), result)
+                self.assertFalse(result["activation_enabled"])
+                self.assertEqual(docker("inspect", "--format", "{{.Id}} {{.State.StartedAt}} {{.Image}}", service), before)
+
             for field, value in (("AUTH_SIGNING_KEY_ID", "changed"), ("AUTH_ISSUER", "https://other.invalid"), ("AUTH_AUDIENCE", "changed")):
                 with self.subTest(field=field):
                     configure(**{field: value})
