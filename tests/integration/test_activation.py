@@ -29,6 +29,10 @@ class ActivationIntegration(unittest.TestCase):
                 for s in ("finance","importer")}}))
             compose = ["compose","--project-name","urbita-finance","--profile","prepared","-f",str(directory/"compose.yaml")]
             try:
+                import pwd
+                clean_env = {"PATH":"/usr/bin:/bin","HOME":pwd.getpwuid(os.geteuid()).pw_dir}
+                subprocess.run(["/usr/bin/docker","compose","version"],env=clean_env,check=True)
+                subprocess.run(["/usr/bin/docker",*compose,"config","--quiet"],env=clean_env,cwd=directory,check=True)
                 for tag in (old,new):
                     subprocess.run(["docker","build","-t",tag,"-"],input=("FROM alpine:3.22\nLABEL fixture="+tag+"\n").encode(),check=True)
                 old_id = run("image","inspect","--format","{{.Id}}",old)
