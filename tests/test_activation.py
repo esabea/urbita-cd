@@ -26,6 +26,8 @@ class ActivationTests(unittest.TestCase):
                 value = ID
             elif "{{.State.Status}}" in args:
                 value = "running"
+            elif "config" in args:
+                value = json.dumps({"services": {s: {"image": IMAGE} for s in ("finance", "importer")}})
             elif "ps" in args:
                 value = "c"*64
             return CompletedProcess(args, 0, stdout=value)
