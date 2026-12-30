@@ -7,6 +7,7 @@ import time
 import unittest
 from pathlib import Path
 
+from agent.auth_activation import activate_fixture
 from agent.auth_prepare import prepare_auth
 from agent.auth_prepare_state import load_preparation
 from agent.auth_probe import compare_images, probe_image
@@ -82,6 +83,61 @@ class RealAuthIntegration(unittest.TestCase):
             docker("exec", db, "psql", "-U", "postgres", "-d", "urbita", "-v", "ON_ERROR_STOP=1", "-c", "INSERT INTO users (id) VALUES ('00000000-0000-0000-0000-000000000001')")
             fixture = dict(network=network, env_file=env, secrets_directory=keys)
             baseline = compare_images(old, new, **fixture)
+            if os.getenv("CD_REAL_AUTH_SESSIONS") == "1":
+                import json
+                def start_session_service(image):
+                    cid = docker("run", "-d", "--pull", "never", "--network", network, "--env-file", str(env), "--mount", f"type=bind,src={keys},dst=/run/secrets,readonly", image)
+                    self.addCleanup(lambda: subprocess.run(["docker", "rm", "-fv", cid], capture_output=True, timeout=30))
+                    for _ in range(30):
+                        try:
+                            docker("exec", cid, "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health',timeout=2).close()")
+                            return cid
+                        except subprocess.CalledProcessError:
+                            time.sleep(1)
+                    self.fail("Session fixture not ready")
+                previous = start_session_service(old)
+                seed = """
+import json,uuid
+from datetime import datetime,timedelta,timezone
+from sqlalchemy.orm import Session
+from urbita_auth.db import engine
+from urbita_auth.models import Device,RefreshToken
+from urbita_auth.tokens import create_user_token,create_refresh_token
+u=uuid.UUID('00000000-0000-0000-0000-000000000001')
+d=uuid.uuid4(); sid=uuid.uuid4(); now=datetime.now(timezone.utc)
+with Session(engine) as db:
+    db.add(Device(id=d,user_id=u,device_key='cd-fixture',platform='android',app_version='1',is_active=True)); db.flush()
+    mobile,mh,me=create_refresh_token(); web,wh,we=create_refresh_token()
+    db.add(RefreshToken(user_id=u,device_id=d,token_hash=mh,expires_at=me))
+    db.add(RefreshToken(id=sid,user_id=u,device_id=d,token_hash=wh,expires_at=we,web_session_id=sid,web_last_activity_at=now,web_expires_at=now+timedelta(hours=1)))
+    db.commit()
+print(json.dumps(dict(user=str(u),device=str(d),sid=str(sid),mobile=mobile,web=web,access=create_user_token(u,d,[])[0],web_access=create_user_token(u,d,[],sid)[0])))
+"""
+                credentials = docker("exec", previous, "python", "-c", seed)
+                verify = """
+import json,sys,urllib.request
+from urbita_auth.config import settings
+c=json.loads(sys.argv[1]); base='http://127.0.0.1:8000'
+def call(path,headers=None,data=None):
+    req=urllib.request.Request(base+path,data=data,headers=headers or {})
+    with urllib.request.urlopen(req,timeout=10) as r: return json.load(r)
+def check(token,sid):
+    v=call('/api/v1/internal/auth/session',{'Authorization':'Bearer '+token}); assert v['user_id']==c['user'] and v['device_id']==c['device'] and v['web_session_id']==sid
+check(c['access'],None); check(c['web_access'],c['sid'])
+if sys.argv[2]=='rotate':
+    m=call('/api/v1/users/token/refresh',{'Content-Type':'application/json'},json.dumps({'refresh_token':c['mobile']}).encode()); check(m['access_token'],None)
+    csrf='fixture-csrf'; headers={'Cookie':settings.web_refresh_cookie_name+'='+c['web']+'; '+settings.web_csrf_cookie_name+'='+csrf,'X-CSRF-Token':csrf}
+    call('/api/v1/users/auth/web/activity',headers,b'')
+    w=call('/api/v1/users/auth/web/refresh',headers,b''); check(w['access_token'],c['sid'])
+print('session continuity verified')
+"""
+                self.assertEqual(docker("exec", previous, "python", "-c", verify, credentials, "check"), "session continuity verified")
+                docker("stop", previous)
+                candidate = start_session_service(new)
+                self.assertEqual(docker("exec", candidate, "python", "-c", verify, credentials, "rotate"), "session continuity verified")
+                docker("rm", "-fv", candidate)
+                docker("rm", "-fv", previous)
+
             if os.environ.get("CD_REAL_AUTH_PREPARE") == "1":
                 project = "urbita-auth"
                 service = "auth-prepare-" + suffix
@@ -109,7 +165,21 @@ class RealAuthIntegration(unittest.TestCase):
                 self.assertEqual(result["compatibility"], baseline)
                 self.assertEqual(load_preparation(state, run_id, 1), result)
                 self.assertFalse(result["activation_enabled"])
+                if os.environ.get("CD_REAL_AUTH_ACTIVATE") == "1":
+                    activated = activate_fixture(state, run_id, 1, approved_image=request["image"], **fixture)
+                    self.assertTrue(activated["http_ready"])
+                    self.assertTrue(activated["database_ready"])
+                    self.assertTrue(activated["identity_preserved"])
+                    self.assertFalse(activated["production_activation_enabled"])
+
                 self.assertEqual(docker("inspect", "--format", "{{.Id}} {{.State.StartedAt}} {{.Image}}", service), before)
+                if os.getenv("CD_REAL_AUTH_ACTIVATE") == "1":
+                    nid = docker("network", "inspect", "--format", "{{.Id}}", network)
+                    previous_id = docker("run", "-d", "--pull", "never", "--network", network, "--label", "urbita.cd.auth.fixture=" + nid, "--entrypoint", "python", old, "-c", "import time; time.sleep(600)")
+                    self.addCleanup(docker, "rm", "-fv", previous_id)
+                    replaced = activate_fixture(state, run_id, 1, approved_image=request["image"], previous_fixture_id=previous_id, **fixture)
+                    self.assertTrue(replaced["fixture_replaced"])
+                    self.assertEqual(docker("inspect", "--format", "{{.State.Status}}", previous_id), "exited")
 
             for field, value in (("AUTH_SIGNING_KEY_ID", "changed"), ("AUTH_ISSUER", "https://other.invalid"), ("AUTH_AUDIENCE", "changed")):
                 with self.subTest(field=field):

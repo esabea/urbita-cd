@@ -52,3 +52,7 @@ The integration test creates a disposable healthy container labelled as the Auth
 PREPARE does not execute migrations, restore shared identity tables, change running containers or enable queue execution. Production configuration validation, authorization, exclusive activation, session continuity and reconciliation remain separate implementation stages.
 
 Initial local validation: 103 unit tests passed; the opt-in integration test with the two official GHCR digests passed in 26.797 seconds.
+
+### Auth ACTIVATE (isolated fixture only)
+
+Set `CD_REAL_AUTH_ACTIVATE=1` and `CD_REAL_AUTH_SESSIONS=1` in addition to the real Auth PREPARE test flags to exercise candidate HTTP readiness, schema and signing compatibility, stable container identity, isolated replacement, and mobile/web session renewal across official images. The fixture uses synthetic sessions and does not contact Firebase. Replacement requires an explicitly labelled previous container on the exact internal network. The candidate is removed after observation; the previous fixture remains stopped. This is not a production Compose deployment. Failure recovery, durable activation records, reconciliation and queue integration remain disabled pending later blocks. No shared identity schema is restored.
