@@ -31,6 +31,10 @@ def execute(directory, candidate, run_id, attempt, *, journal, approved_image,
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         with sqlite3.connect(journal) as db:
             db.execute("CREATE TABLE IF NOT EXISTS deployments (run_id INTEGER, attempt INTEGER, phase TEXT, details TEXT, PRIMARY KEY(run_id,attempt))")
+            # The journal lock proves no other orchestrator is still preparing.
+            # Only phases preceding activation can be reconciled automatically.
+            db.execute("UPDATE deployments SET phase='preparation_failed' WHERE phase IN ('planning','preparing','backup','restoring','restore_verified')")
+            db.commit()
             if db.execute("SELECT 1 FROM deployments WHERE phase NOT IN ('completed','rolled_back','no_change','preparation_failed')").fetchone():
                 raise RuntimeError("Unresolved deployment; manual reconciliation required")
             db.execute("INSERT INTO deployments VALUES (?,?,'planning','{}')",(run_id,attempt))
