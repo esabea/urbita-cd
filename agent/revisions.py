@@ -5,7 +5,7 @@ import subprocess
 from agent.deployment import REFERENCE
 
 HEADS = "import json; from alembic.config import Config; from alembic.script import ScriptDirectory; print(json.dumps(ScriptDirectory.from_config(Config('/opt/urbita-finance/alembic.ini')).get_heads()))"
-CURRENT = "SELECT coalesce(json_agg(version_num), '[]'::json) FROM public.alembic_version"
+CURRENT = "SELECT coalesce(json_agg(version_num), '[]'::json) FROM finance.alembic_version"
 
 def probe(directory, deployment, staged):
     def run(args):
@@ -31,6 +31,6 @@ def probe(directory, deployment, staged):
                                 image_id,"-c",HEADS]))
     # Query the verified database independently of Finance container availability.
     current = revisions(["exec", "vps-services-postgres-1", "psql", "-X",
-                         "--no-password", "-U", "services_admin", "-d", "finance",
+                         "--no-password", "-U", "services_admin", "-d", "urbita",
                          "-At", "-v", "ON_ERROR_STOP=1", "-c", CURRENT])
     return current, heads[0], heads[1]
