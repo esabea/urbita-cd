@@ -42,3 +42,17 @@ jobs:
       - name: Remove disposable database
         if: always()
         run: docker rm -fv cd-ci-postgres || true
+  activation-integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Real Compose activation and rollback
+        env:
+          CD_DOCKER_ACTIVATION_TEST: '1'
+        run: python -m unittest discover -s tests/integration -p test_activation.py -v
