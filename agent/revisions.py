@@ -9,7 +9,7 @@ CURRENT = "SELECT coalesce(json_agg(version_num), '[]'::json) FROM public.alembi
 
 def probe(directory, deployment, staged):
     def run(args):
-        result = subprocess.run(["docker", *args], cwd=directory,
+        result = subprocess.run(["docker", *args], 
                                 capture_output=True, text=True, timeout=60, check=False)
         if result.returncode:
             raise RuntimeError("Alembic revision probe failed")
