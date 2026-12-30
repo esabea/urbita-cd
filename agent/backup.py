@@ -1,4 +1,5 @@
 """Local Finance database backup; explicit configuration, no automatic restore."""
+from agent.database_targets import FINANCE
 import hashlib
 import os
 import subprocess
@@ -10,18 +11,18 @@ def backup(directory: Path, service: str, database: str, run_id: int, attempt: i
         raise ValueError("Existing absolute backup directory required")
     if directory.stat().st_mode & 0o077:
         raise ValueError("Backup directory must be private")
-    if service != "finance" or database != "urbita":
+    if service != "finance" or database != FINANCE.database:
         raise ValueError("Only the verified Finance database is permitted")
     if any(type(n) is not int or n <= 0 for n in (run_id, attempt)):
         raise ValueError("Invalid request identity")
     target = directory / f"finance-{run_id}-{attempt}.dump"
     if target.exists():
         raise FileExistsError("Backup already exists")
-    postgres = ["docker", "exec", "-i", "vps-services-postgres-1"]
+    postgres = ["docker", "exec", "-i", FINANCE.container]
     fd, temporary = tempfile.mkstemp(prefix=".finance-", dir=directory)
     try:
         with os.fdopen(fd, "wb") as stream:
-            subprocess.run(postgres + ["pg_dump", "--no-password", "--format=custom", "-U", "services_admin", "--schema=finance", "--strict-names", "--dbname", "urbita"], stdout=stream,
+            subprocess.run(postgres + ["pg_dump", "--no-password", "--format=custom", "-U", FINANCE.user, f"--schema={FINANCE.schema}", "--strict-names", "--dbname", FINANCE.database], stdout=stream,
                            stderr=subprocess.DEVNULL, timeout=1800, check=True)
             stream.flush()
             os.fsync(stream.fileno())
