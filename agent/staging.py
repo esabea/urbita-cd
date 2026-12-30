@@ -2,16 +2,21 @@
 import re
 import subprocess
 from agent.deployment import REFERENCE
+from agent.auth_planning import AUTH_IMAGE
 
-def prepare(previous, candidate, previous_id, run_id, attempt):
+REFERENCES = {"urbita-finance": REFERENCE, "urbita-auth": AUTH_IMAGE}
+
+def prepare(previous, candidate, previous_id, run_id, attempt, *, service="urbita-finance"):
+    if service not in REFERENCES:
+        raise ValueError("Unsupported service")
     for image in (previous, candidate):
-        if not REFERENCE.fullmatch(image):
-            raise ValueError("Immutable Finance reference required")
+        if not REFERENCES[service].fullmatch(image):
+            raise ValueError("Immutable service reference required")
     if not re.fullmatch(r"sha256:[a-f0-9]{64}", previous_id):
         raise ValueError("Invalid previous image ID")
     if any(type(n) is not int or n <= 0 for n in (run_id, attempt)):
         raise ValueError("Invalid request identity")
-    tag = f"urbita-cd-rollback/finance:{run_id}-{attempt}"
+    tag = f"urbita-cd-rollback/{service.removeprefix('urbita-')}:{run_id}-{attempt}"
     def run(args):
         result = subprocess.run(["docker", *args], capture_output=True,
                                 text=True, timeout=600, check=False)
