@@ -1,11 +1,10 @@
 """Local activation primitive; deliberately not wired to the queue."""
 import os
-import json
-import tempfile
 import re
 import subprocess
 from pathlib import Path
 from agent.deployment import REFERENCE
+from agent.local_executor import persist_image
 
 def activate(directory: Path, image: str, image_id: str, *, approved_image: str):
     if not directory.is_absolute() or not REFERENCE.fullmatch(image):
@@ -23,21 +22,9 @@ def activate(directory: Path, image: str, image_id: str, *, approved_image: str)
         return result.stdout.strip()
     if run(["docker", "image", "inspect", "--format", "{{.Id}}", image]) != image_id:
         raise RuntimeError("Staged image identity mismatch")
-    # Persist the image override so future Compose operations retain the release.
-    override = directory / "cd-image.compose.yaml"
-    fd, temporary = tempfile.mkstemp(prefix=".cd-image-", dir=directory)
-    try:
-        with os.fdopen(fd, "w") as stream:
-            json.dump({"services": {s: {"image": image} for s in ("finance", "importer")}}, stream)
-            stream.flush()
-            os.fsync(stream.fileno())
-        compose += ["-f", temporary]
-        run(compose + ["config", "--quiet"])
-        os.replace(temporary, override)
-        compose[-1] = str(override)
-    finally:
-        if os.path.exists(temporary):
-            os.unlink(temporary)
+    # Validate rendered configuration and durably persist the release.
+    persist_image(directory, image)
+    compose += ["-f", str(directory / "cd-image.compose.yaml")]
     # Stop importer first so it cannot work against a transitioning API.
     run(compose + ["stop", "importer"], timeout=180)
     run(compose + ["up", "-d", "--no-deps", "--no-build", "--pull", "never",
