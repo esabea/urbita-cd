@@ -11,6 +11,7 @@ from agent.registry import verify_available
 from agent.staging import prepare as stage
 from agent.revisions import probe
 from agent.backup import backup
+from agent.restore import restore
 
 def retain(directory, keep=10):
     files = [p for p in directory.iterdir()
@@ -38,6 +39,10 @@ def prepare(directory, request):
     archive = backup(target, "finance", FINANCE.database, request["run_id"], request["attempt"])
     if not archive["archive_checked"]:
         raise RuntimeError("Backup archive check failed")
+    LOG.info("Prepare phase: isolated restore")
+    archive["restore_tested"] = restore(archive, current[0])
+    if archive["restore_tested"] is not True:
+        raise RuntimeError("Backup restore validation failed")
     if plan(directory, image) != deployment:
         raise RuntimeError("Deployment changed during preparation")
     LOG.info("Prepare phase: retention")
@@ -49,4 +54,4 @@ def prepare(directory, request):
             + "Alembic live/previous/candidate: " + "/".join([current[0], previous[0], candidate[0]]) + "\n"
             + "Migration required or inconsistent: " + str(not current == previous == candidate) + "\n"
             + f"Backup target: {FINANCE.database}.{FINANCE.schema}\n"
-            + "Backup archive checked; restore not tested. SHA256: " + archive["sha256"])
+            + "Backup archive checked; isolated restore passed. SHA256: " + archive["sha256"])
