@@ -1,10 +1,10 @@
 """Read-only registry availability check using existing Docker credentials."""
-import re
+from agent.staging import REFERENCES
 import subprocess
 
-def verify_available(image):
-    if not re.fullmatch(r"ghcr\.io/esabea/urbita-finance@sha256:[a-f0-9]{64}", image):
-        raise ValueError("Invalid Finance image reference")
+def verify_available(image, *, service="urbita-finance"):
+    if service not in REFERENCES or not REFERENCES[service].fullmatch(image):
+        raise ValueError("Invalid service image reference")
     result = subprocess.run(
         ["docker", "manifest", "inspect", image],
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
