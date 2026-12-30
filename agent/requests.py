@@ -57,3 +57,10 @@ def pending(db_path):
 def delivered(db_path, run_id, attempt):
     with sqlite3.connect(db_path) as db:
         db.execute("UPDATE requests SET state='delivered' WHERE run_id=? AND attempt=? AND state='pending_delivery'", (run_id, attempt))
+
+
+def known_issue(db_path, issue_number):
+    """Skip issues already durably claimed, including pending result delivery."""
+    with sqlite3.connect(db_path) as db:
+        return db.execute("SELECT 1 FROM requests WHERE issue_number=? LIMIT 1",
+                          (issue_number,)).fetchone() is not None
