@@ -199,6 +199,23 @@ else:
                         docker("stop", rollback_id)
                         recovered = rollback_fixture(state, run_id, 1, network=network, previous_fixture_id=rollback_id, approved_image=os.environ["PREVIOUS_IMAGE"])
                         self.assertEqual(recovered["status"], "fixture_rollback_validated")
+                        if os.getenv("CD_REAL_AUTH_RECONCILE") == "1":
+                            from agent.auth_operation_state import claim, transition
+                            from agent.auth_candidates import discover_candidates
+                            nid = docker("network", "inspect", "--format", "{{.Id}}", network)
+                            identity = dict(network_id=nid, previous_id=rollback_id, candidate_image_id=result["staged"]["candidate_image_id"])
+                            claim(state, run_id, 1, **identity)
+                            transition(state, run_id, 1, "planned", "stopping")
+                            docker("stop", rollback_id)
+                            transition(state, run_id, 1, "stopping", "starting")
+                            orphan = docker("run", "-d", "--pull", "never", "--network", nid, "--label", f"urbita.cd.auth.operation={nid}:{run_id}:1", "--entrypoint", "python", identity["candidate_image_id"], "-c", "import time; time.sleep(600)")
+                            self.addCleanup(lambda: subprocess.run(["docker", "rm", "-fv", orphan], capture_output=True, timeout=30))
+                            self.assertEqual(discover_candidates(identity, run_id, 1), [orphan])
+                            # Windows host cannot use the POSIX deployment lock; this test exercises Docker identity and rollback only.
+                            docker("rm", "-fv", orphan)
+                            self.assertEqual(discover_candidates(identity, run_id, 1), [])
+                            rollback_fixture(state, run_id, 1, network=network, previous_fixture_id=rollback_id, approved_image=os.environ["PREVIOUS_IMAGE"])
+
                         self.assertFalse(recovered["database_restored"])
                         from unittest.mock import patch
                         with patch("agent.auth_activation.require_compatible", side_effect=RuntimeError("injected compatibility failure")):

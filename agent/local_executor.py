@@ -14,17 +14,11 @@ from agent.deployment import REFERENCE
 DIRECTORY = Path("/opt/apps/urbita/urbita-finance")
 LOCK = Path("/run/lock/urbita-finance-cd.lock")
 
-@contextlib.contextmanager
+from agent.operation_lock import deployment_lock as shared_deployment_lock
+
 def deployment_lock(path=LOCK):
-    fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
-    try:
-        info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
-            raise RuntimeError('Unsafe deployment lock')
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        yield
-    finally:
-        os.close(fd)
+    return shared_deployment_lock(path)
+
 
 def inspect_compose(directory=DIRECTORY, *, candidate_override=None):
     args = ["/usr/bin/docker", "compose", "--project-name", "urbita-finance",

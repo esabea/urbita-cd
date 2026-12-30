@@ -9,7 +9,7 @@ from agent.auth_prepare_state import load_preparation
 from agent.auth_rollback import rollback_fixture
 
 
-def activate_fixture(state_db, run_id, attempt, *, network, env_file, secrets_directory, approved_image, observation_seconds=5, previous_fixture_id=None):
+def activate_fixture(state_db, run_id, attempt, *, network, env_file, secrets_directory, approved_image, observation_seconds=5, previous_fixture_id=None, phase_hook=lambda phase: None, operation_label=None):
     if not re.fullmatch(r'urbita-cd-auth-test-[a-f0-9]{16}', network):
         raise ValueError('Fixture network required')
     if not 0 <= observation_seconds <= 60:
@@ -26,6 +26,12 @@ def activate_fixture(state_db, run_id, attempt, *, network, env_file, secrets_di
     if not re.fullmatch(r'sha256:[a-f0-9]{64}', image_id):
         raise ValueError('Invalid staged image ID')
     network_id = isolated_network_id(network)
+    labels = []
+    if operation_label is not None:
+        expected = f'{network_id}:{run_id}:{attempt}'
+        if operation_label != expected:
+            raise ValueError('Operation label mismatch')
+        labels = ['--label', 'urbita.cd.auth.operation=' + expected]
     def run(*args):
         result = subprocess.run(['docker', *args], capture_output=True, text=True, timeout=90)
         if result.returncode:
@@ -45,12 +51,15 @@ def activate_fixture(state_db, run_id, attempt, *, network, env_file, secrets_di
                 or not previous['State']['Running']
                 or {n['NetworkID'] for n in previous['NetworkSettings']['Networks'].values()} != {network_id}):
             raise RuntimeError('Previous container is not the prepared isolated fixture')
+        phase_hook('stopping')
         run('stop', previous_fixture_id)
     try:
-        cid = run('run', '-d', '--pull', 'never', '--network', network_id, '--read-only', '--tmpfs', '/tmp', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--memory', '512m', '--cpus', '1', '--env-file', str(env_file), '--mount', f'type=bind,src={secrets_directory},dst=/run/secrets,readonly', '--env', 'PYTHONDONTWRITEBYTECODE=1', image_id)
+        phase_hook('starting')
+        cid = run('run', '-d', '--pull', 'never', '--network', network_id, *labels, '--read-only', '--tmpfs', '/tmp', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--memory', '512m', '--cpus', '1', '--env-file', str(env_file), '--mount', f'type=bind,src={secrets_directory},dst=/run/secrets,readonly', '--env', 'PYTHONDONTWRITEBYTECODE=1', image_id)
         if not re.fullmatch(r'[a-f0-9]{64}', cid):
             raise RuntimeError('Invalid fixture container ID')
         try:
+            phase_hook('observing')
             health = "import json,urllib.request; assert json.load(urllib.request.urlopen('http://127.0.0.1:8000/health',timeout=3)) == {'status':'ok'}"
             for _ in range(30):
                 try:
@@ -72,9 +81,10 @@ def activate_fixture(state_db, run_id, attempt, *, network, env_file, secrets_di
                 raise RuntimeError('Fixture network changed')
             return {'status': 'fixture_activation_validated', 'http_ready': True, 'database_ready': True, 'identity_preserved': True, 'production_activation_enabled': False, 'fixture_replaced': previous_fixture_id is not None}
         finally:
+            phase_hook('cleaning')
             run('rm', '-fv', cid)
     except Exception:
-        if previous_fixture_id is not None:
+        if previous_fixture_id is not None and operation_label is None:
             try:
                 rollback_fixture(state_db, run_id, attempt, network=network,
                                  previous_fixture_id=previous_fixture_id,
