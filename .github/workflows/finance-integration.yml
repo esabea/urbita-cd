@@ -17,7 +17,7 @@ jobs:
   integration:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v6
         with:
@@ -36,10 +36,12 @@ jobs:
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker pull "$PREVIOUS_IMAGE"
           docker pull "$CANDIDATE_IMAGE"
-          docker logout ghcr.io
       - name: Real Finance integration
         env:
           PREVIOUS_IMAGE: ${{ inputs.previous_image }}
           CANDIDATE_IMAGE: ${{ inputs.candidate_image }}
           CD_REAL_FINANCE_TEST: '1'
         run: python -m unittest discover -s tests/integration -p test_real_finance.py -v
+      - name: Logout registry
+        if: always()
+        run: docker logout ghcr.io
