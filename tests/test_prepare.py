@@ -46,8 +46,16 @@ class PrepareTests(unittest.TestCase):
              patch("agent.prepare.probe", return_value=(["a"], ["a"], ["b"])), \
              patch("agent.prepare.Path"), \
              patch("agent.prepare.retain") as retention, \
+             patch("agent.prepare.restore", return_value=True) as restored, \
              patch("agent.prepare.backup", return_value={"archive_checked": True, "sha256": "hash"}):
             result = prepare("/protected", request)
             self.assertIn("No deployment performed", result)
             self.assertIn("inconsistent: True", result)
             retention.assert_called_once()
+            restored.assert_called_once()
+            self.assertIn("isolated restore passed", result)
+            restored.return_value = False
+            retention.reset_mock()
+            with self.assertRaisesRegex(RuntimeError, "restore validation failed"):
+                prepare("/protected", request)
+            retention.assert_not_called()
