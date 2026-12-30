@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import subprocess
 import stat
+import pwd
 import tempfile
 from agent.deployment import REFERENCE
 
@@ -33,7 +34,7 @@ def inspect_compose(directory=DIRECTORY, *, candidate_override=None):
     if selected.exists():
         args += ["-f", str(selected)]
     result = subprocess.run(args + ["config", "--format", "json"], cwd=directory,
-                            env={"PATH": "/usr/bin:/bin", "HOME": "/root"},
+                            env={"PATH": "/usr/bin:/bin", "HOME": pwd.getpwuid(os.geteuid()).pw_dir},
                             capture_output=True, text=True, timeout=60, check=False)
     if result.returncode:
         raise RuntimeError("Finance Compose validation failed")
