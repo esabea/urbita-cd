@@ -8,6 +8,7 @@ from agent.deployment import plan
 from agent.registry import verify_available
 from agent.staging import prepare
 from agent.backup import backup
+from agent.restore import restore
 from agent.migrations import require_no_migration
 from agent.activation import activate
 from agent.health import check
@@ -56,6 +57,13 @@ def execute(directory, candidate, run_id, attempt, *, journal, approved_image,
             details["backup"] = backup(backup_directory,pg_service,pg_database,run_id,attempt)
             if details["backup"].get("archive_checked") is not True:
                 raise RuntimeError("Backup archive check failed")
+            phase("restoring")
+            details["backup"]["restore_tested"] = restore(details["backup"], current[0])
+            if details["backup"]["restore_tested"] is not True:
+                raise RuntimeError("Backup restore validation failed")
+            phase("restore_verified")
+            if plan(directory,candidate) != deployment:
+                raise RuntimeError("Deployment changed during preparation")
             current, previous, target = revision_probe(directory,deployment,staged)
             require_no_migration(current,previous)
             require_no_migration(current,target)

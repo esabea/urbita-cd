@@ -19,11 +19,12 @@ class OrchestratorTests(unittest.TestCase):
         self.directory = Path(stack.enter_context(tempfile.TemporaryDirectory()))
         self.journal = self.directory / "journal.db"
         self.m = {name: stack.enter_context(patch("agent.orchestrator."+name))
-                  for name in ("verify_available","plan","prepare","backup","activate","check","rollback")}
+                  for name in ("verify_available","plan","prepare","backup","restore","activate","check","rollback")}
         self.m["plan"].return_value = dict(previous_image=OLD, candidate_image=NEW,
             previous_image_id=OLD_ID, change_required=True)
         self.m["prepare"].return_value = dict(candidate_image_id=NEW_ID)
         self.m["backup"].return_value = dict(archive_checked=True)
+        self.m["restore"].return_value = True
         self.m["check"].return_value = dict(api_ready=True)
         self.m["rollback"].return_value = dict(api_ready=True)
         self.probe = Mock(return_value=(["rev"],["rev"],["rev"]))
@@ -63,6 +64,32 @@ class OrchestratorTests(unittest.TestCase):
 
     def test_backup_failure(self):
         self.m["backup"].return_value = dict(archive_checked=False)
+        with self.assertRaises(RuntimeError): self.deploy()
+        self.assertEqual(self.state(),"preparation_failed")
+        self.m["activate"].assert_not_called()
+
+    def test_restore_failure(self):
+        self.m["restore"].return_value = False
+        with self.assertRaises(RuntimeError): self.deploy()
+        self.assertEqual(self.state(),"preparation_failed")
+        self.m["activate"].assert_not_called()
+
+    def test_restore_exception(self):
+        self.m["restore"].side_effect = RuntimeError("restore failed")
+        with self.assertRaises(RuntimeError): self.deploy()
+        self.assertEqual(self.state(),"preparation_failed")
+        self.m["activate"].assert_not_called()
+
+    def test_restore_before_activation(self):
+        def activate_after_restore(*args, **kwargs):
+            self.m["restore"].assert_called_once_with(self.m["backup"].return_value, "rev")
+            self.assertTrue(self.m["backup"].return_value["restore_tested"])
+        self.m["activate"].side_effect = activate_after_restore
+        self.assertEqual(self.deploy(),"completed")
+
+    def test_deployment_drift(self):
+        initial = self.m["plan"].return_value
+        self.m["plan"].side_effect = [initial, dict(initial, previous_image_id=NEW_ID)]
         with self.assertRaises(RuntimeError): self.deploy()
         self.assertEqual(self.state(),"preparation_failed")
         self.m["activate"].assert_not_called()
