@@ -1,3 +1,4 @@
+import os
 import fcntl
 import sqlite3
 import tempfile
@@ -140,7 +141,8 @@ class OrchestratorTests(unittest.TestCase):
         self.m["activate"].assert_called_once()
 
     def test_lock(self):
-        with open(str(self.journal)+".lock","a") as lock:
+        fd = os.open(str(self.journal)+".lock", os.O_CREAT | os.O_RDWR, 0o600)
+        with os.fdopen(fd,"a") as lock:
             fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
             with self.assertRaises(BlockingIOError): self.deploy()
         self.m["activate"].assert_not_called()
