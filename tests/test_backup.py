@@ -2,8 +2,11 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-from subprocess import CalledProcessError
-from agent.backup import backup
+from subprocess import CalledProcessError, CompletedProcess
+from agent.backup import backup, validate_archive
+
+TABLES = ['alembic_version', 'finance_accounts', 'finance_connections', 'finance_source_state', 'finance_transactions']
+TOC = '\n'.join(f'{i}; 0 123 {kind} finance {table} owner' for i, (kind, table) in enumerate(((kind, table) for kind in ('TABLE', 'TABLE DATA') for table in TABLES), 1))
 
 class BackupTests(unittest.TestCase):
     @patch("agent.backup.subprocess.run")
@@ -13,6 +16,8 @@ class BackupTests(unittest.TestCase):
             def execute(args, **kwargs):
                 if "pg_dump" in args:
                     kwargs["stdout"].write(b"archive")
+                else:
+                    return CompletedProcess(args, 0, stdout=TOC.encode())
             run.side_effect = execute
             result = backup(directory, "finance", "urbita", 1, 1)
             self.assertTrue(Path(result["path"]).is_file())
@@ -36,3 +41,11 @@ class BackupTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 backup(Path(root), "finance", "finance", 1, 1)
             run.assert_not_called()
+
+    def test_archive_missing_tables(self):
+        with self.assertRaises(RuntimeError):
+            validate_archive("1; 0 123 TABLE finance alembic_version owner")
+
+    def test_archive_foreign_schema(self):
+        with self.assertRaises(RuntimeError):
+            validate_archive(TOC + "\n99; 0 123 TABLE public users owner")
