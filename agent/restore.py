@@ -2,6 +2,10 @@
 import hashlib
 import re
 import secrets
+import logging
+import sys
+
+LOG = logging.getLogger("urbita-cd")
 import subprocess
 import time
 from pathlib import Path
@@ -49,12 +53,12 @@ def restore(archive, revision):
             run(["docker", "run", "-d", "--pull", "never", "--name", name,
                  "--network", "none", "--memory", "512m", "--cpus", "1",
                  "-e", "POSTGRES_USER=restore_admin", "-e", "POSTGRES_DB=restore_test",
-                 "-e", "POSTGRES_PASSWORD=" + secrets.token_hex(32), image])
+                 "-e", "POSTGRES_HOST_AUTH_METHOD=trust", image])
             for _ in range(60):
                 try:
                     run(base + ["pg_isready", "-h", "127.0.0.1", "-U", "restore_admin", "-d", "restore_test"], timeout=5)
                     break
-                except subprocess.CalledProcessError:
+                except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
                     time.sleep(2)
             else:
                 raise RuntimeError("Restore database not ready")
@@ -71,5 +75,11 @@ def restore(archive, revision):
             if len(lines) != 8 or lines[:4] != ["1", revision, "0", "3"] or not all(x.isdecimal() for x in lines[4:]):
                 raise RuntimeError("Restored database validation failed")
         finally:
-            run(["docker", "rm", "-fv", name])
+            failed = sys.exc_info()[0] is not None
+            try:
+                run(["docker", "rm", "-fv", name])
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                LOG.error("Restore container cleanup failed: %s", name)
+                if not failed:
+                    raise RuntimeError("Restore container cleanup failed") from None
     return True
