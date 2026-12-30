@@ -9,7 +9,7 @@ def parse(body, now=None):
     data = json.loads(body)
     if not isinstance(data, dict) or set(data) != {"version","service","mode","image","run_id","attempt","expires_at"}:
         raise ValueError("Invalid request fields")
-    if type(data["version"]) is not int or data["version"] != 1 or data["service"] != "urbita-finance" or data["mode"] != "dry-run":
+    if type(data["version"]) is not int or data["version"] != 1 or data["service"] != "urbita-finance" or data["mode"] not in ("dry-run", "prepare"):
         raise ValueError("Unsupported request")
     if not isinstance(data["image"], str) or not re.fullmatch(r"ghcr\.io/esabea/urbita-finance@sha256:[a-f0-9]{64}", data["image"]):
         raise ValueError("Invalid digest")
@@ -48,7 +48,7 @@ def finish(db_path, request, result):
 
 def recover(db_path):
     with sqlite3.connect(db_path) as db:
-        db.execute("UPDATE requests SET state='pending_delivery', result='Dry-run interrupted; submit a new request. No automatic replay.' WHERE state='claimed' AND issue_number IS NOT NULL")
+        db.execute("UPDATE requests SET state='pending_delivery', result='Request interrupted; submit a new request. No automatic replay.' WHERE state='claimed' AND issue_number IS NOT NULL")
 
 def pending(db_path):
     with sqlite3.connect(db_path) as db:
