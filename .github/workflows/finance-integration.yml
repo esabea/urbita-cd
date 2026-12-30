@@ -1,0 +1,45 @@
+name: Finance real image integration
+on:
+  workflow_dispatch:
+    inputs:
+      previous_image:
+        description: Previous immutable Finance image
+        required: true
+        type: string
+      candidate_image:
+        description: Candidate immutable Finance image
+        required: true
+        type: string
+permissions:
+  contents: read
+  packages: read
+jobs:
+  integration:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Validate references and pull packages
+        env:
+          PREVIOUS_IMAGE: ${{ inputs.previous_image }}
+          CANDIDATE_IMAGE: ${{ inputs.candidate_image }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python -c 'import os; from agent.deployment import REFERENCE; assert all(REFERENCE.fullmatch(os.environ[k]) for k in ("PREVIOUS_IMAGE","CANDIDATE_IMAGE")); assert os.environ["PREVIOUS_IMAGE"] != os.environ["CANDIDATE_IMAGE"]'
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker pull "$PREVIOUS_IMAGE"
+          docker pull "$CANDIDATE_IMAGE"
+          docker logout ghcr.io
+      - name: Real Finance integration
+        env:
+          PREVIOUS_IMAGE: ${{ inputs.previous_image }}
+          CANDIDATE_IMAGE: ${{ inputs.candidate_image }}
+          CD_REAL_FINANCE_TEST: '1'
+        run: python -m unittest discover -s tests/integration -p test_real_finance.py -v
