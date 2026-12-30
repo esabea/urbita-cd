@@ -1,4 +1,4 @@
-name: Finance production dry-run request
+name: Finance production preparation request
 on:
   workflow_dispatch:
     inputs:
@@ -6,6 +6,14 @@ on:
         description: "CI tag build/production/RUN_ID-ATTEMPT"
         required: true
         type: string
+      mode:
+        description: Execution mode (no deployment)
+        type: choice
+        options:
+          - dry-run
+          - prepare
+        default: dry-run
+        required: true
 permissions:
   contents: read
 jobs:
@@ -32,10 +40,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           CD_REQUEST_KEY: ${{ secrets.CD_REQUEST_KEY }}
+          CD_MODE: ${{ inputs.mode }}
           IMAGE: ${{ needs.validate.outputs.image }}
         run: |
           set -euo pipefail
           umask 077
           python3 -m agent.publish > "$RUNNER_TEMP/cd-request.json"
-          gh issue create --repo "$GITHUB_REPOSITORY" --title "CD dry-run $GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --body-file "$RUNNER_TEMP/cd-request.json"
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "CD $CD_MODE $GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --body-file "$RUNNER_TEMP/cd-request.json"
           rm -f "$RUNNER_TEMP/cd-request.json"

@@ -16,6 +16,10 @@ class RequestTests(unittest.TestCase):
     def test_valid(self):
         self.assertEqual(parse(json.dumps(self.data), self.now), self.data)
 
+    def test_prepare_valid(self):
+        self.data["mode"] = "prepare"
+        self.assertEqual(parse(json.dumps(self.data), self.now), self.data)
+
     def test_deploy_rejected(self):
         self.data["mode"] = "deploy"
         with self.assertRaises(ValueError):

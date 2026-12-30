@@ -11,6 +11,7 @@ from agent import metrics
 from agent.requests import parse, initialize, claim_with_issue, finish, recover, pending, delivered
 from agent.deployment import plan
 from agent.registry import verify_available
+from agent.prepare import prepare
 
 BASE = "https://api.github.com/repos/esabea/urbita-cd"
 LOG = logging.getLogger("urbita-cd")
@@ -41,7 +42,7 @@ def poll(token, key, directory, db):
     for page in range(1, 21):
         issues = api(f"/issues?state=open&per_page=100&page={page}", token)
         for issue in issues:
-            if "pull_request" in issue or not issue["title"].startswith("CD dry-run "):
+            if "pull_request" in issue or not issue["title"].startswith(("CD dry-run ", "CD prepare ")):
                 continue
             try:
                 request = authorize(issue, token, key)
@@ -51,6 +52,11 @@ def poll(token, key, directory, db):
             if not claim_with_issue(db, request, int(issue['number'])):
                 continue
             try:
+                if request["mode"] == "prepare":
+                    if os.environ.get("CD_PREPARE_ENABLED") != "1":
+                        raise ValueError("Prepare disabled locally")
+                    finish(db, request, prepare(directory, request))
+                    continue
                 if request["mode"] != "dry-run":
                     raise ValueError("Effective deployment disabled")
                 verify_available(request["image"])
@@ -61,7 +67,7 @@ def poll(token, key, directory, db):
                           + "Migration policy: manual review required.")
                 metrics.increment("urbita_cd_dry_runs_success_total")
             except Exception:
-                result = "Dry-run failed. Inspect local agent logs and configuration."
+                result = "Request failed. Inspect local agent logs and configuration."
                 metrics.increment("urbita_cd_dry_runs_failure_total")
                 LOG.error("Preflight failed for issue %s", issue["number"])
             finish(db, request, result)
