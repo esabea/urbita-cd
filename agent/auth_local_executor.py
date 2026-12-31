@@ -47,7 +47,7 @@ def _prepare_images(request, state_db):
     from agent.operation_lock import deployment_lock
     from agent.registry import verify_available
     from agent.staging import prepare as stage
-    from agent.auth_production_probe import baseline
+    from agent.auth_production_probe import baseline, candidate_schema_contract
 
     if request.get("service") != "urbita-auth" or request.get("mode") != "prepare":
         raise ValueError("Auth prepare required")
@@ -71,9 +71,13 @@ def _prepare_images(request, state_db):
                        *identity, service="urbita-auth")
         if plan_auth(DIRECTORY, image, project=PROJECT) != deployment:
             raise RuntimeError("Auth changed during preparation")
+        previous_schema = candidate_schema_contract(staged["previous_image_id"])
+        candidate_schema = candidate_schema_contract(staged["candidate_image_id"])
+        if previous_schema != candidate_schema:
+            raise RuntimeError("Auth schema contract changed; manual review required")
         if baseline(DIRECTORY, PROJECT, image) != observed:
             raise RuntimeError("Auth baseline changed during preparation")
-        result = {"production_baseline": observed, "status": "images_staged", "deployment": deployment, "staged": staged,
+        result = {"schema_contract": candidate_schema, "production_baseline": observed, "status": "images_staged", "deployment": deployment, "staged": staged,
                   "compatibility_validated": False, "activation_enabled": False}
         with closing(sqlite3.connect(state_db)) as db, db:
             db.execute("UPDATE auth_production_staging SET payload=? WHERE run_id=? AND attempt=?",

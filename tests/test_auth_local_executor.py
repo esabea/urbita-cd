@@ -39,12 +39,14 @@ class AuthLocalExecutorTests(unittest.TestCase):
     @patch("agent.registry.verify_available")
     @patch("agent.staging.prepare")
     @patch("agent.auth_production_probe.baseline")
-    def test_stage_not_activation(self, baseline, stage, verify, plan, inspect):
+    @patch("agent.auth_production_probe.candidate_schema_contract")
+    def test_stage_not_activation(self, schema, baseline, stage, verify, plan, inspect):
         import tempfile
         from pathlib import Path
         from agent.auth_local_executor import _prepare_images as prepare_images
         plan.return_value = {"previous_image": IMAGE, "previous_image_id": "sha256:"+"b"*64}
-        stage.return_value = {"candidate_image_id": "sha256:"+"c"*64}
+        stage.return_value = {"previous_image_id": "sha256:"+"b"*64, "candidate_image_id": "sha256:"+"c"*64}
+        schema.return_value = {"query_count":6,"schema_fingerprint":"f"*64}
         baseline.return_value = {"image_id":"sha256:"+"b"*64, "container_id":"a"*64, "compatibility":{"schema_readable":True,"identity_fingerprint":"d"*64}}
         request = {"service":"urbita-auth", "mode":"prepare", "image":IMAGE, "run_id":1, "attempt":1}
         with tempfile.TemporaryDirectory() as directory:
@@ -52,6 +54,7 @@ class AuthLocalExecutorTests(unittest.TestCase):
             result = prepare_images(request, db)
             self.assertEqual(result["status"], "images_staged")
             self.assertEqual(result["production_baseline"], baseline.return_value)
+            self.assertEqual(result["schema_contract"], schema.return_value)
             self.assertFalse(result["activation_enabled"])
             self.assertFalse(result["compatibility_validated"])
             with self.assertRaises(RuntimeError):
@@ -61,6 +64,11 @@ class AuthLocalExecutorTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             baseline.side_effect = [baseline.return_value, dict(baseline.return_value, container_id="e"*64)]
             with self.assertRaisesRegex(RuntimeError, "baseline changed"):
+                prepare_images(request, Path(directory)/"state.db")
+        with tempfile.TemporaryDirectory() as directory:
+            baseline.side_effect = None
+            schema.side_effect = [schema.return_value, dict(schema.return_value, schema_fingerprint="e"*64)]
+            with self.assertRaisesRegex(RuntimeError, "schema contract changed"):
                 prepare_images(request, Path(directory)/"state.db")
 
 
