@@ -38,22 +38,30 @@ class AuthLocalExecutorTests(unittest.TestCase):
     @patch("agent.auth_local_executor.plan_auth")
     @patch("agent.registry.verify_available")
     @patch("agent.staging.prepare")
-    def test_stage_not_activation(self, stage, verify, plan, inspect):
+    @patch("agent.auth_production_probe.baseline")
+    def test_stage_not_activation(self, baseline, stage, verify, plan, inspect):
         import tempfile
         from pathlib import Path
         from agent.auth_local_executor import _prepare_images as prepare_images
         plan.return_value = {"previous_image": IMAGE, "previous_image_id": "sha256:"+"b"*64}
         stage.return_value = {"candidate_image_id": "sha256:"+"c"*64}
+        baseline.return_value = {"image_id":"sha256:"+"b"*64, "container_id":"a"*64, "compatibility":{"schema_readable":True,"identity_fingerprint":"d"*64}}
         request = {"service":"urbita-auth", "mode":"prepare", "image":IMAGE, "run_id":1, "attempt":1}
         with tempfile.TemporaryDirectory() as directory:
             db = Path(directory)/"state.db"
             result = prepare_images(request, db)
             self.assertEqual(result["status"], "images_staged")
+            self.assertEqual(result["production_baseline"], baseline.return_value)
             self.assertFalse(result["activation_enabled"])
             self.assertFalse(result["compatibility_validated"])
             with self.assertRaises(RuntimeError):
                 prepare_images(request, db)
         stage.assert_called_once()
+        self.assertEqual(baseline.call_count, 2)
+        with tempfile.TemporaryDirectory() as directory:
+            baseline.side_effect = [baseline.return_value, dict(baseline.return_value, container_id="e"*64)]
+            with self.assertRaisesRegex(RuntimeError, "baseline changed"):
+                prepare_images(request, Path(directory)/"state.db")
 
 
     def test_fixture_evidence_does_not_authorize_production(self):

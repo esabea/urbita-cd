@@ -47,6 +47,7 @@ def _prepare_images(request, state_db):
     from agent.operation_lock import deployment_lock
     from agent.registry import verify_available
     from agent.staging import prepare as stage
+    from agent.auth_production_probe import baseline
 
     if request.get("service") != "urbita-auth" or request.get("mode") != "prepare":
         raise ValueError("Auth prepare required")
@@ -62,12 +63,17 @@ def _prepare_images(request, state_db):
             db.execute("INSERT INTO auth_production_staging VALUES (?, ?, ?)", (*identity, '{"status":"started"}'))
         deployment = plan_auth(DIRECTORY, image, project=PROJECT)
         inspect_compose(DIRECTORY, image)
+        observed = baseline(DIRECTORY, PROJECT, image)
+        if observed["image_id"] != deployment["previous_image_id"]:
+            raise RuntimeError("Auth baseline image mismatch")
         verify_available(image, service="urbita-auth")
         staged = stage(deployment["previous_image"], image, deployment["previous_image_id"],
                        *identity, service="urbita-auth")
         if plan_auth(DIRECTORY, image, project=PROJECT) != deployment:
             raise RuntimeError("Auth changed during preparation")
-        result = {"status": "images_staged", "deployment": deployment, "staged": staged,
+        if baseline(DIRECTORY, PROJECT, image) != observed:
+            raise RuntimeError("Auth baseline changed during preparation")
+        result = {"production_baseline": observed, "status": "images_staged", "deployment": deployment, "staged": staged,
                   "compatibility_validated": False, "activation_enabled": False}
         with closing(sqlite3.connect(state_db)) as db, db:
             db.execute("UPDATE auth_production_staging SET payload=? WHERE run_id=? AND attempt=?",
