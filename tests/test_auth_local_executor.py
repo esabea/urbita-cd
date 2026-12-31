@@ -112,3 +112,31 @@ class AuthLocalExecutorTests(unittest.TestCase):
         with self.assertRaises(PermissionError):
             prepare_images({}, "state.db")
         prepare.assert_not_called()
+
+
+    @patch("agent.auth_probe.compare_images")
+    @patch("agent.auth_probe.isolated_network_id")
+    def test_validate_staged_fixture(self, network_id, compare):
+        import tempfile
+        import sqlite3
+        from contextlib import closing
+        from pathlib import Path
+        from agent.auth_local_executor import validate_staged_fixture
+        network_id.return_value = "a"*64
+        compare.return_value = {"schema_readable":True, "identity_fingerprint":"b"*64}
+        staged = {"previous_image_id":"sha256:"+"c"*64, "candidate_image_id":"sha256:"+"d"*64}
+        record = {"status":"images_staged", "activation_enabled":False, "staged":staged}
+        with tempfile.TemporaryDirectory() as directory:
+            db = Path(directory)/"state.db"
+            with closing(sqlite3.connect(db)) as conn, conn:
+                conn.execute("CREATE TABLE auth_production_staging (run_id INTEGER, attempt INTEGER, payload TEXT)")
+                conn.execute("INSERT INTO auth_production_staging VALUES (1,1,?)", (json.dumps(record),))
+            fixture = dict(network="urbita-cd-auth-test-"+"e"*16, env_file="/fixture/env", secrets_directory="/fixture/secrets")
+            result = validate_staged_fixture(db, 1, 1, **fixture)
+            self.assertEqual(result["isolated_compatibility"], compare.return_value)
+            self.assertFalse(result["compatibility_validated"])
+            self.assertFalse(result["activation_enabled"])
+            compare.assert_called_once_with(staged["previous_image_id"], staged["candidate_image_id"], **fixture)
+            network_id.side_effect = ["a"*64, "f"*64]
+            with self.assertRaisesRegex(RuntimeError, "network changed"):
+                validate_staged_fixture(db, 1, 1, **fixture)

@@ -115,6 +115,38 @@ def attach_fixture_evidence(state_db, run_id, attempt, fixture_db, fixture_run_i
                        (json.dumps(record, sort_keys=True), run_id, attempt))
             return record
 
+def validate_staged_fixture(state_db, run_id, attempt, *, network, env_file, secrets_directory):
+    """Probe staged images with synthetic credentials only; never grant activation."""
+    from contextlib import closing
+    import sqlite3
+    from agent.auth_probe import compare_images, isolated_network_id
+    from agent.operation_lock import deployment_lock
+    with deployment_lock(Path(str(state_db) + ".auth-prepare.lock")):
+        with closing(sqlite3.connect(state_db)) as db, db:
+            row = db.execute("SELECT payload FROM auth_production_staging WHERE run_id=? AND attempt=?",
+                             (run_id, attempt)).fetchone()
+            if not row:
+                raise ValueError("Staging record required")
+            record = json.loads(row[0])
+            if record.get("status") != "images_staged" or record.get("activation_enabled") is not False:
+                raise ValueError("Inactive staged images required")
+            if not network.startswith("urbita-cd-auth-test-"):
+                raise ValueError("Isolated fixture required")
+            network_id = isolated_network_id(network)
+            staged = record["staged"]
+            compatibility = compare_images(staged["previous_image_id"], staged["candidate_image_id"],
+                                           network=network, env_file=env_file,
+                                           secrets_directory=secrets_directory)
+            if isolated_network_id(network) != network_id:
+                raise RuntimeError("Auth fixture network changed")
+            record["isolated_compatibility"] = compatibility
+            record["compatibility_validated"] = False
+            record["activation_enabled"] = False
+            db.execute("UPDATE auth_production_staging SET payload=? WHERE run_id=? AND attempt=?",
+                       (json.dumps(record, sort_keys=True), run_id, attempt))
+            return record
+
+
 def prepare_images(request, state_db):
     """Coordinate with the legacy deployment and image cleanup locks."""
     from agent.operation_lock import deployment_lock
