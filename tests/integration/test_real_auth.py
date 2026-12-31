@@ -119,7 +119,7 @@ print(json.dumps(dict(user=str(u),device=str(d),sid=str(sid),mobile=mobile,web=w
 import json,sys,urllib.request
 from http.cookies import SimpleCookie
 from urbita_auth.config import settings
-c=json.loads(sys.argv[1]); base='http://127.0.0.1:8000'
+c=json.load(sys.stdin); base='http://127.0.0.1:8000'
 def call(path,headers=None,data=None):
     req=urllib.request.Request(base+path,data=data,headers=headers or {})
     with urllib.request.urlopen(req,timeout=10) as r:
@@ -132,7 +132,7 @@ def call(path,headers=None,data=None):
 def check(token,sid):
     v=call('/api/v1/internal/auth/session',{'Authorization':'Bearer '+token}); assert v['user_id']==c['user'] and v['device_id']==c['device'] and v['web_session_id']==sid
 check(c['access'],None); check(c['web_access'],c['sid'])
-if sys.argv[2]=='rotate':
+if sys.argv[1]=='rotate':
     m=call('/api/v1/users/token/refresh',{'Content-Type':'application/json'},json.dumps({'refresh_token':c['mobile']}).encode()); check(m['access_token'],None)
     csrf='fixture-csrf'; headers={'Cookie':settings.web_refresh_cookie_name+'='+c['web']+'; '+settings.web_csrf_cookie_name+'='+csrf,'X-CSRF-Token':csrf}
     call('/api/v1/users/auth/web/activity',headers,b'')
@@ -142,7 +142,14 @@ if sys.argv[2]=='rotate':
 else:
     print('session continuity verified')
 """
-                self.assertEqual(docker("exec", previous, "python", "-c", verify, credentials, "check"), "session continuity verified")
+                def session(container, payload, mode):
+                    result = subprocess.run(
+                        ["docker", "exec", "-i", container, "python", "-c", verify, mode],
+                        input=payload, text=True, capture_output=True, timeout=60)
+                    if result.returncode:
+                        raise RuntimeError("Isolated Auth session verification failed")
+                    return result.stdout.strip()
+                self.assertEqual(session(previous, credentials, "check"), "session continuity verified")
                 docker("stop", previous)
                 if os.getenv("CD_REAL_AUTH_COMPOSE") == "1":
                     from unittest.mock import patch
@@ -163,19 +170,32 @@ else:
                                 cid = docker("ps", "-q", "--filter",
                                              "label=com.docker.compose.project=" + project_name)
                                 self.assertEqual(docker("inspect", "--format", "{{.Image}}", cid), image_id)
-                                self.assertEqual(docker("exec", cid, "python", "-c", verify, credentials, "check"),
+                                self.assertEqual(session(cid, credentials, "check"),
                                                  "session continuity verified")
                         finally:
                             subprocess.run(["docker", "compose", "-p", project_name, "-f", "compose.yaml",
                                             "down", "--timeout", "5"], cwd=root, capture_output=True,
                                            env=dict(os.environ, IMAGE=os.environ["PREVIOUS_IMAGE"]),
                                            check=True, timeout=60)
+                if os.getenv("CD_REAL_AUTH_SHARED") == "1":
+                    self.shared_transition(root, suffix, network, old, new, session, credentials)
+                    # Use a separate device for the independent rotation test.
+                    helper = start_session_service(old)
+                    credentials = docker("exec", helper, "python", "-c",
+                                         seed.replace("cd-fixture", "cd-shared-second"))
+                    docker("rm", "-fv", helper)
                 candidate = start_session_service(new)
-                rotated_credentials = docker("exec", candidate, "python", "-c", verify, credentials, "rotate")
+                rotated_credentials = session(candidate, credentials, "rotate")
                 self.assertIn("mobile", json.loads(rotated_credentials))
                 docker("rm", "-fv", candidate)
                 if os.getenv("CD_REAL_AUTH_ROLLBACK") != "1":
                     docker("rm", "-fv", previous)
+                    restored = start_session_service(old)
+                    self.assertEqual(session(restored, rotated_credentials, "check"), "session continuity verified")
+                    renewed = json.loads(session(restored, rotated_credentials, "rotate"))
+                    for field in ("mobile", "web"):
+                        self.assertTrue(renewed[field] and renewed[field] != json.loads(rotated_credentials)[field])
+                    docker("rm", "-fv", restored)
 
             if os.environ.get("CD_REAL_AUTH_PREPARE") == "1":
                 project = "urbita-auth"
@@ -385,13 +405,11 @@ finally:
                         if os.getenv("CD_REAL_AUTH_SESSIONS") == "1":
                             restored = rollback_fixture(state, run_id, 1, network=network, previous_fixture_id=previous, approved_image=os.environ["PREVIOUS_IMAGE"])
                             self.assertEqual(restored["status"], "fixture_rollback_validated")
-                            self.assertEqual(docker("exec", previous, "python", "-c", verify, credentials, "check"), "session continuity verified")
-                            renewed = json.loads(docker("exec", previous, "python", "-c", verify, rotated_credentials, "rotate"))
-                            self.assertNotEqual(renewed["mobile"], json.loads(rotated_credentials)["mobile"])
-                            self.assertNotEqual(renewed["web"], json.loads(rotated_credentials)["web"])
+                            self.assertEqual(session(previous, credentials, "check"), "session continuity verified")
+                            renewed = json.loads(session(previous, rotated_credentials, "rotate"))
+                            self.assertTrue(renewed["mobile"] != json.loads(rotated_credentials)["mobile"])
+                            self.assertTrue(renewed["web"] != json.loads(rotated_credentials)["web"])
                             docker("rm", "-fv", previous)
-
-
 
             for field, value in (("AUTH_SIGNING_KEY_ID", "changed"), ("AUTH_ISSUER", "https://other.invalid"), ("AUTH_AUDIENCE", "changed")):
                 with self.subTest(field=field):
@@ -409,3 +427,60 @@ finally:
             docker("exec", db, "psql", "-U", "postgres", "-d", "urbita", "-v", "ON_ERROR_STOP=1", "-c", "ALTER TABLE users DROP COLUMN profile_photo_key")
             with self.assertRaises(RuntimeError):
                 probe_image(new, **fixture)
+
+
+    def shared_transition(self, root, suffix, network, old, new, session, credentials):
+        import json
+        from agent.auth_shared import SERVICE, SERVICES
+        project = "urbita-cd-auth-test-" + suffix
+        primary = root / "preview.compose.yaml"
+        overlay = root / "api-update.compose.json"
+        siblings = sorted(SERVICES - {SERVICE})
+        services = {name: {"image": old, "entrypoint": ["python", "-c", "import time; time.sleep(900)"],
+                           "healthcheck": {"disable": True}} for name in siblings}
+        services[SERVICE] = {"image": os.environ["PREVIOUS_IMAGE"], "env_file": ["auth.env"],
+                             "volumes": ["./keys:/run/secrets:ro"],
+                             "depends_on": siblings, "healthcheck": {"interval": "2s", "retries": 30}}
+        primary.write_text(json.dumps({"services": services, "networks": {
+            "default": {"external": True, "name": network}}}))
+        overlay.write_text(json.dumps({"services": {"api-internal": {"image": old}}}))
+        common = ["docker", "compose", "-p", project, "-f", primary.name, "-f", overlay.name]
+
+        def run(*args):
+            result = subprocess.run(args, cwd=root, capture_output=True, text=True, timeout=150)
+            if result.returncode:
+                raise RuntimeError("Shared fixture command failed: " + args[1] + " " + args[2])
+            return result.stdout.strip()
+
+        def snapshot(name):
+            cid = run(*common, "ps", "-q", name)
+            self.assertRegex(cid, r"^[a-f0-9]{12,64}$")
+            data = run("docker", "inspect", "--format",
+                       "{{.Image}} {{.State.Status}} {{.State.StartedAt}} {{.RestartCount}}", cid)
+            self.assertEqual(data.split()[1], "running")
+            return cid, data
+
+        self.assertFalse(run("docker", "ps", "-aq", "--filter", "label=com.docker.compose.project=" + project))
+        try:
+            run(*common, "up", "-d", "--no-build", "--pull", "never", "--wait", "--wait-timeout", "90")
+            before = {name: snapshot(name) for name in siblings}
+            initial, state = snapshot(SERVICE)
+            self.assertEqual(state.split()[0], old)
+            current = credentials
+            update = root / "auth-update.compose.json"
+            for key, expected in (("CANDIDATE_IMAGE", new), ("PREVIOUS_IMAGE", old)):
+                update.write_text(json.dumps({"services": {SERVICE: {"image": os.environ[key]}}}))
+                args = common + ["-f", update.name]
+                run(*args, "up", "-d", "--no-deps", "--no-build", "--pull", "never",
+                    "--wait", "--wait-timeout", "90", SERVICE)
+                cid, state = snapshot(SERVICE)
+                self.assertNotEqual(cid, initial)
+                self.assertEqual(state.split()[0], expected)
+                self.assertEqual(before, {name: snapshot(name) for name in siblings})
+                self.assertEqual(session(cid, current, "check"), "session continuity verified")
+                renewed = session(cid, current, "rotate")
+                for field in ("mobile", "web"):
+                    self.assertTrue(json.loads(renewed)[field] != json.loads(current)[field])
+                current, initial = renewed, cid
+        finally:
+            run(*common, "down", "--timeout", "5")

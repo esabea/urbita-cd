@@ -71,3 +71,21 @@ Finance requires CD_FINANCE_PREPARE_ID=RUN-ATTEMPT matching the delivered
 one-use preparation and both verified image references. The VPS operations
 lock covers revalidation, activation, observation and any immediate rollback.
 Remove temporary write access and activation settings after the operation.
+
+## Shared Auth rehearsal
+
+On a disposable Docker host, pull postgres:17 and the two immutable Auth
+images. Set PREVIOUS_IMAGE and CANDIDATE_IMAGE to their digest references.
+Set CD_REAL_AUTH_TEST=1, CD_REAL_AUTH_SESSIONS=1 and CD_REAL_AUTH_SHARED=1.
+Leave the standalone activation, rollback and preparation switches unset.
+Run python -B -m unittest discover -s tests/integration -p test_real_auth.py.
+
+The test uses a private network, synthetic credentials, a temporary key
+and a disposable PostgreSQL instance. It replaces only auth-internal and
+then restores the original image with Compose. It checks access tokens,
+rotates mobile and web refresh tokens across both transitions and verifies
+the two placeholder containers retain their IDs, start times and restart
+counts. These placeholders do not exercise API or worker business logic.
+Passing this rehearsal never grants production activation. A shared
+release also needs a fresh PREPARE, a verified production baseline,
+durable Compose configuration and a dedicated journaled release path.
