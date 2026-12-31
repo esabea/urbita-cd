@@ -103,5 +103,5 @@ def dispatch(path, directory, request):
 
     return execute(directory, request["image"], request["run_id"], request["attempt"],
                    journal=Path(str(path)+".finance"), approved_image=approval["image"],
-                   backup_directory=Path("/var/lib/urbita-cd/backups/finance"),
+                   backup_directory=Path("/var/lib/urbita-cd-executor/backups/finance"),
                    pg_service="finance", pg_database=FINANCE.database, before_activate=recheck)
