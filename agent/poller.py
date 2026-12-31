@@ -54,8 +54,14 @@ def poll(token, key, directory, db):
             if not claim_with_issue(db, request, int(issue['number'])):
                 continue
             try:
+                if request["service"] == "urbita-auth":
+                    if request["mode"] != "dry-run" or os.environ.get("CD_AUTH_DRY_RUN_ENABLED") != "1":
+                        raise ValueError("Auth operation disabled locally")
+                    from agent.auth_local_executor import dry_run
+                    finish(db, request, dry_run(request))
+                    continue
                 if request["service"] != "urbita-finance":
-                    raise ValueError("Auth operational executor not enabled")
+                    raise ValueError("Unsupported service")
                 if request["mode"] == "prepare":
                     if os.environ.get("CD_PREPARE_ENABLED") != "1":
                         raise ValueError("Prepare disabled locally")
