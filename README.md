@@ -67,4 +67,16 @@ This is not production Compose rollback. Recovery requires the retained containe
 
 `agent.auth_execution.execute_fixture` uses a POSIX exclusive journal lock and a durable SQLite operation claim. Phases are persisted before stop, start, observation and cleanup. Duplicate claims and unresolved operations for the same previous container are rejected. `agent.auth_reconcile.reconcile_fixture` uses the same lock, verifies the isolated network and candidate identity, removes only a uniquely labelled matching candidate, and validates rollback without restoring shared identity tables. Ambiguous or failed recovery is blocked for manual review. Finance retains its existing schema and service-specific reconciliation; lock and compare-and-set validation primitives are shared.
 
-Scope: disposable fixtures only. The queue and production activation remain disabled. The journal must be protected by the caller and all cooperating operations must use the same journal path. The real Docker/POSIX test exercises actual candidate cleanup and previous-container restart with a substituted rollback callback; full Auth HTTP, database, signing identity and session checks are covered separately by the real Auth integration test. Production Compose integration, abrupt process termination end-to-end testing and complete journalled activation/rollback integration remain prerequisites for production enablement.
+Scope: disposable fixtures only. The queue and production activation remain disabled. The journal must be protected by the caller and all cooperating operations must use the same journal path. The real Docker/POSIX test exercises actual candidate cleanup and previous-container restart with a substituted rollback callback; full Auth HTTP, database, signing identity and session checks are covered separately by the real Auth integration test. Production Compose integration and queue authorization remain prerequisites for production enablement.
+
+### Auth integral fixture validation (block 7)
+
+With the immutable images above cached locally, also cache `python:3.14-slim` and `docker:cli`. On Windows with Docker Desktop Linux mode, enable all opt-in checks:
+
+```powershell
+foreach ($flag in @('TEST','PREPARE','ACTIVATE','SESSIONS','ROLLBACK','RECONCILE','RECONCILE_LINUX','EXECUTE_LINUX')) { Set-Item "Env:CD_REAL_AUTH_$flag" '1' }
+$env:PYTHONDONTWRITEBYTECODE='1'
+python -m unittest discover -s tests/integration -p test_real_auth.py -v
+```
+
+The Linux runner uses a native temporary SQLite journal and POSIX lock, with the Docker CLI and local daemon socket. Docker socket access is privileged; run only on a trusted disposable test host. The suite validates direct journalled execution, rollback, injected observation failure, forced executor termination, concurrent reconciliation rejection and actual recovery. Separate real-image checks validate synthetic web/mobile session renewal. No production database, migrations or VPS access is involved. Production queue and Compose activation remain disabled. Local validation on 2026-12-31: full opt-in integration passed in 104.568 seconds, 128 regression tests passed, and the queried fixture resource filters returned no leftovers. Downloaded images remain cached.

@@ -185,6 +185,97 @@ else:
                     self.assertTrue(activated["identity_preserved"])
                     self.assertFalse(activated["production_activation_enabled"])
 
+                if os.getenv("CD_REAL_AUTH_EXECUTE_LINUX") == "1":
+                    direct_id = run_id + 1
+                    direct = prepare_auth(root, dict(request, run_id=direct_id), project=project, state_db=state, **fixture)
+                    self.addCleanup(lambda: subprocess.run(["docker", "image", "rm", direct["staged"]["rollback_tag"]], capture_output=True, timeout=30))
+                    nid = docker("network", "inspect", "--format", "{{.Id}}", network)
+                    previous_direct = docker("run", "-d", "--pull", "never", "--network", network, "--label", "urbita.cd.auth.fixture=" + nid, "--env-file", str(env), "--mount", f"type=bind,src={keys},dst=/run/secrets,readonly", old)
+                    self.addCleanup(docker, "rm", "-fv", previous_direct)
+                    linux_root = "/run/desktop/mnt/host/" + root.drive[0].lower() + root.as_posix()[2:]
+                    runner = """import sys,tempfile,pathlib
+from agent.auth_execution import execute_fixture
+from agent.auth_operation_state import load_operation
+from agent.auth_candidates import discover_candidates
+from agent.auth_rollback import rollback_fixture
+with tempfile.TemporaryDirectory() as tmp:
+    p=pathlib.Path(tmp)/'state.db'
+    p.write_bytes(sys.stdin.buffer.read())
+    n,r,previous,image,old,root=sys.argv[1:]
+    r=int(r)
+    result=execute_fixture(p,r,1,network=n,previous_fixture_id=previous,approved_image=image,env_file=pathlib.Path(root)/'auth.env',secrets_directory=pathlib.Path(root)/'keys')
+    assert all(result[k] for k in ('http_ready','database_ready','identity_preserved','fixture_replaced'))
+    op=load_operation(p,r,1)
+    assert op['phase']=='validated',op
+    assert not discover_candidates(op['identity'],r,1)
+    assert rollback_fixture(p,r,1,network=n,previous_fixture_id=previous,approved_image=old)['status']=='fixture_rollback_validated'
+    print('Direct execute_fixture validated and rollback verified',flush=True)
+    from agent.auth_prepare_state import load_preparation,persist_preparation
+    from agent.auth_reconcile import reconcile_fixture
+    from unittest.mock import patch
+    import subprocess,time
+    base=load_preparation(p,r,1)
+    for attempt in (2,3):
+        persist_preparation(p,dict(base,attempt=attempt))
+    kwargs=dict(network=n,previous_fixture_id=previous,approved_image=image,env_file=pathlib.Path(root)/'auth.env',secrets_directory=pathlib.Path(root)/'keys')
+    with patch('agent.auth_activation.require_compatible',side_effect=RuntimeError('injected observation failure')):
+        try:
+            execute_fixture(p,r,2,**kwargs)
+        except RuntimeError as exc:
+            assert str(exc)=='injected observation failure',exc
+        else:
+            raise AssertionError('Failure not propagated')
+    op=load_operation(p,r,2)
+    assert op['phase']=='recovered',op
+    assert not discover_candidates(op['identity'],r,2)
+    print('Real candidate failure recovered',flush=True)
+    child_code = '''import sys,time,pathlib
+from unittest.mock import patch
+from agent.auth_execution import execute_fixture
+from agent.auth_activation import require_compatible
+p,r,n,previous,image,root=sys.argv[1:]
+def pause(*args):
+    print("OBSERVING",flush=True)
+    time.sleep(120)
+    return require_compatible(*args)
+with patch("agent.auth_activation.require_compatible",side_effect=pause):
+    execute_fixture(pathlib.Path(p),int(r),3,network=n,previous_fixture_id=previous,approved_image=image,env_file=pathlib.Path(root)/"auth.env",secrets_directory=pathlib.Path(root)/"keys")
+'''
+    child=subprocess.Popen([sys.executable,'-c',child_code,str(p),str(r),n,previous,image,root],stdout=subprocess.PIPE,text=True)
+    try:
+        assert child.stdout.readline().strip()=='OBSERVING'
+        op=load_operation(p,r,3)
+        assert op['phase']=='observing',op
+        assert len(discover_candidates(op['identity'],r,3))==1
+        try:
+            reconcile_fixture(p,r,3,network=n)
+        except BlockingIOError:
+            pass
+        else:
+            raise AssertionError('Concurrent reconciliation allowed')
+        child.kill()
+        child.wait(timeout=10)
+        assert child.returncode<0
+        assert reconcile_fixture(p,r,3,network=n)=='recovered'
+        assert load_operation(p,r,3)['phase']=='recovered'
+        assert not discover_candidates(op['identity'],r,3)
+        print('Real executor interruption recovered',flush=True)
+    finally:
+        if child.poll() is None:
+            child.kill(); child.wait(timeout=10)
+        child.stdout.close()
+
+"""
+                    with tempfile.TemporaryDirectory() as cli_dir:
+                        cli_container = docker("create", "docker:cli")
+                        try:
+                            docker("cp", cli_container + ":/usr/local/bin/docker", str(Path(cli_dir)/"docker"))
+                            subprocess.run(["docker","run","--rm","-i","--network","none","--mount","type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock","--mount",f"type=bind,source={Path.cwd()},target=/src,readonly","--mount",f"type=bind,source={cli_dir},target=/cli,readonly","--mount",f"type=bind,source={root},target={linux_root},readonly","-w","/src","-e","PYTHONDONTWRITEBYTECODE=1","python:3.14-slim","sh","-c",'cp /cli/docker /usr/local/bin/docker && chmod +x /usr/local/bin/docker && exec python -c "$0" "$@"',runner,network,str(direct_id),previous_direct,request["image"],os.environ["PREVIOUS_IMAGE"],linux_root],input=state.read_bytes(),check=True,timeout=240)
+                        finally:
+                            docker("rm",cli_container)
+                    self.assertEqual(docker("inspect","--format","{{.State.Status}}",previous_direct),"running")
+
+
                 self.assertEqual(docker("inspect", "--format", "{{.Id}} {{.State.StartedAt}} {{.Image}}", service), before)
                 if os.getenv("CD_REAL_AUTH_ACTIVATE") == "1":
                     nid = docker("network", "inspect", "--format", "{{.Id}}", network)
@@ -211,11 +302,52 @@ else:
                             orphan = docker("run", "-d", "--pull", "never", "--network", nid, "--label", f"urbita.cd.auth.operation={nid}:{run_id}:1", "--entrypoint", "python", identity["candidate_image_id"], "-c", "import time; time.sleep(600)")
                             self.addCleanup(lambda: subprocess.run(["docker", "rm", "-fv", orphan], capture_output=True, timeout=30))
                             self.assertEqual(discover_candidates(identity, run_id, 1), [orphan])
-                            # Windows host cannot use the POSIX deployment lock; this test exercises Docker identity and rollback only.
-                            docker("rm", "-fv", orphan)
-                            self.assertEqual(discover_candidates(identity, run_id, 1), [])
-                            rollback_fixture(state, run_id, 1, network=network, previous_fixture_id=rollback_id, approved_image=os.environ["PREVIOUS_IMAGE"])
-
+                            if os.getenv("CD_REAL_AUTH_RECONCILE_LINUX") == "1":
+                                runner = """import sys,tempfile,pathlib,subprocess
+from agent.auth_reconcile import reconcile_fixture
+from agent.auth_operation_state import load_operation
+from agent.operation_lock import deployment_lock
+from agent.auth_candidates import discover_candidates
+d=tempfile.TemporaryDirectory()
+p=pathlib.Path(d.name)/'state.db'
+p.write_bytes(sys.stdin.buffer.read())
+n,r=sys.argv[1:]; r=int(r)
+identity=load_operation(p,r,1)['identity']
+assert len(discover_candidates(identity,r,1))==1
+child_code="import sys,time\\nfrom pathlib import Path\\nfrom agent.operation_lock import deployment_lock\\nfrom agent.auth_operation_state import transition\\np=Path(sys.argv[1]); r=int(sys.argv[2])\\nwith deployment_lock(Path(str(p)+'.lock')):\\n    transition(p,r,1,'starting','observing')\\n    print('R',flush=True)\\n    time.sleep(60)\\n"
+child=subprocess.Popen([sys.executable,'-c',child_code,str(p),str(r)],stdout=subprocess.PIPE,text=True)
+try:
+    assert child.stdout.readline().strip()=='R'
+    try:
+        reconcile_fixture(p,r,1,network=n)
+    except BlockingIOError:
+        pass
+    else:
+        raise AssertionError('Concurrent reconciliation allowed')
+    child.kill(); child.wait(timeout=10)
+    assert child.returncode<0
+    assert load_operation(p,r,1)['phase']=='observing'
+    assert reconcile_fixture(p,r,1,network=n)=='recovered'
+    assert load_operation(p,r,1)['phase']=='recovered'
+    print('Full Auth reconciliation after process kill verified')
+finally:
+    if child.poll() is None:
+        child.kill(); child.wait(timeout=10)
+    child.stdout.close()
+"""
+                                with tempfile.TemporaryDirectory() as cli_dir:
+                                    cli_container = docker("create", "docker:cli")
+                                    try:
+                                        docker("cp", cli_container + ":/usr/local/bin/docker", str(Path(cli_dir)/"docker"))
+                                        subprocess.run(["docker","run","--rm","-i","--network","none","--mount","type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock","--mount",f"type=bind,source={Path.cwd()},target=/src,readonly","--mount",f"type=bind,source={cli_dir},target=/cli,readonly","-w","/src","-e","PYTHONDONTWRITEBYTECODE=1","python:3.14-slim","sh","-c",'cp /cli/docker /usr/local/bin/docker && chmod +x /usr/local/bin/docker && exec python -c "$0" "$@"',runner,network,str(run_id)],input=state.read_bytes(),check=True,timeout=180)
+                                    finally:
+                                        docker("rm",cli_container)
+                                self.assertEqual(discover_candidates(identity, run_id, 1), [])
+                                self.assertEqual(docker("inspect", "--format", "{{.State.Status}}", rollback_id), "running")
+                            else:
+                                docker("rm", "-fv", orphan)
+                                self.assertEqual(discover_candidates(identity, run_id, 1), [])
+                                rollback_fixture(state, run_id, 1, network=network, previous_fixture_id=rollback_id, approved_image=os.environ["PREVIOUS_IMAGE"])
                         self.assertFalse(recovered["database_restored"])
                         from unittest.mock import patch
                         with patch("agent.auth_activation.require_compatible", side_effect=RuntimeError("injected compatibility failure")):
