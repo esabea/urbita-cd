@@ -73,3 +73,38 @@ def prepare_images(request, state_db):
             db.execute("UPDATE auth_production_staging SET payload=? WHERE run_id=? AND attempt=?",
                        (json.dumps(result, sort_keys=True), *identity))
         return result
+
+
+def attach_fixture_evidence(state_db, run_id, attempt, fixture_db, fixture_run_id, fixture_attempt):
+    """Associate matching isolated evidence, not production compatibility approval."""
+    from contextlib import closing
+    import sqlite3
+    from agent.auth_prepare_state import load_preparation
+    from agent.auth_compatibility import parse_probe
+    from agent.operation_lock import deployment_lock
+
+    evidence = load_preparation(fixture_db, fixture_run_id, fixture_attempt)
+    if not evidence or evidence.get("status") != "fixture_validated" or evidence.get("activation_enabled") is not False:
+        raise ValueError("Validated isolated evidence required")
+    probe = parse_probe(json.dumps(evidence["compatibility"]))
+    with deployment_lock(Path(str(state_db) + ".auth-prepare.lock")):
+        with closing(sqlite3.connect(state_db)) as db, db:
+            row = db.execute("SELECT payload FROM auth_production_staging WHERE run_id=? AND attempt=?", (run_id, attempt)).fetchone()
+            if not row:
+                raise ValueError("Staging record required")
+            record = json.loads(row[0])
+            if record.get("status") != "images_staged":
+                raise ValueError("Completed staging required")
+            for key in ("previous_image_id", "candidate_image_id"):
+                if record["staged"][key] != evidence["staged"][key]:
+                    raise ValueError("Fixture image identity mismatch")
+            for key in ("previous_image", "candidate_image"):
+                if record["deployment"][key] != evidence["deployment"][key]:
+                    raise ValueError("Fixture image reference mismatch")
+            record["fixture_evidence"] = {"run_id": fixture_run_id, "attempt": fixture_attempt,
+                                          "compatibility": probe}
+            record["compatibility_validated"] = False
+            record["activation_enabled"] = False
+            db.execute("UPDATE auth_production_staging SET payload=? WHERE run_id=? AND attempt=?",
+                       (json.dumps(record, sort_keys=True), run_id, attempt))
+            return record

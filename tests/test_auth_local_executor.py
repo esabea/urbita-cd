@@ -54,3 +54,34 @@ class AuthLocalExecutorTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 prepare_images(request, db)
         stage.assert_called_once()
+
+
+    def test_fixture_evidence_does_not_authorize_production(self):
+        import tempfile
+        import sqlite3
+        from contextlib import closing
+        from pathlib import Path
+        from agent.auth_local_executor import attach_fixture_evidence
+        from agent.auth_prepare_state import persist_preparation
+        deployment = {"previous_image": IMAGE, "candidate_image": IMAGE}
+        staged = {"previous_image_id": "sha256:"+"b"*64, "candidate_image_id": "sha256:"+"c"*64}
+        record = {"status":"images_staged", "deployment":deployment, "staged":staged}
+        fixture = {"service":"urbita-auth", "status":"fixture_validated", "activation_enabled":False,
+                   "run_id":2, "attempt":1, "deployment":deployment, "staged":staged,
+                   "compatibility":{"schema_readable":True, "identity_fingerprint":"d"*64}}
+        with tempfile.TemporaryDirectory() as directory:
+            db = Path(directory)/"state.db"
+            fdb = Path(directory)/"fixture.db"
+            with closing(sqlite3.connect(db)) as conn, conn:
+                conn.execute("CREATE TABLE auth_production_staging (run_id INTEGER, attempt INTEGER, payload TEXT)")
+                conn.execute("INSERT INTO auth_production_staging VALUES (1,1,?)", (json.dumps(record),))
+            persist_preparation(fdb, fixture)
+            result = attach_fixture_evidence(db, 1, 1, fdb, 2, 1)
+            self.assertFalse(result["activation_enabled"])
+            self.assertFalse(result["compatibility_validated"])
+            self.assertTrue(result["fixture_evidence"]["compatibility"]["schema_readable"])
+            fixture["run_id"] = 3
+            fixture["staged"] = dict(staged, candidate_image_id="sha256:"+"e"*64)
+            persist_preparation(fdb, fixture)
+            with self.assertRaises(ValueError):
+                attach_fixture_evidence(db, 1, 1, fdb, 3, 1)
