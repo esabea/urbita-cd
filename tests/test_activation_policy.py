@@ -66,16 +66,19 @@ class ApprovalTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "disabled"):
                     policy.dispatch(self.db, self.db.parent, request)
 
+    @patch("agent.finance_host.permitted", return_value=True)
+    @patch("agent.finance_host.check_host")
     @patch.object(policy, "VALIDATED_SERVICES", {"urbita-finance"})
     @patch.dict(os.environ, CD_FINANCE_ACTIVATE_ENABLED="1")
     @patch("agent.orchestrator.execute")
-    def test_finance_rechecks(self, execute):
+    def test_finance_rechecks(self, execute, host, permitted):
         request = self.setup_pair()
         policy.dispatch(self.db, self.db.parent, request)
         check = execute.call_args.kwargs["before_activate"]
         details = dict(previous_image=request["image"][:-64]+"a"*64, previous_image_id="sha256:"+"c"*64,
                        candidate_image_id="sha256:"+"d"*64, revision=["rev"])
         check(details)
+        self.assertEqual(host.call_count, 2)
         with self.assertRaises(RuntimeError):
             check(dict(details, revision=["changed"]))
 

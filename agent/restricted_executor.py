@@ -8,6 +8,7 @@ import struct
 import time
 
 from agent.operation_lock import deployment_lock
+from agent.finance_host import permitted
 from agent.poller import api, authorize, process_issue, flush_results
 from agent.requests import initialize, recover, known_issue, pending
 
@@ -44,7 +45,9 @@ def handle(number, token, key, floor):
         request = authorize(issue, token, key)
         if issue.get("title") != "CD {mode} {run_id}-{attempt}".format(**request):
             raise ValueError("Request title mismatch")
-        if request["service"] != "urbita-finance" or request["mode"] not in ("dry-run", "prepare"):
+        allowed = request["mode"] in ("dry-run", "prepare") or (
+            request["mode"] == "activate" and permitted())
+        if request["service"] != "urbita-finance" or not allowed:
             from agent.requests import claim_with_issue, finish
             if claim_with_issue(DB, request, number):
                 finish(DB, request, "Operation disabled on this host. No deployment performed.")

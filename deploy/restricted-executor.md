@@ -42,3 +42,15 @@ Only Finance dry-run and explicitly enabled Finance prepare are admitted.
 Auth currently shares urbita-internal with API and photo-worker on this host.
 Do not use the standalone Auth project definition or enable mutations.
 No write access to the Finance Compose directory is granted by this rollout.
+
+## Finance activation preflight
+
+The default unit cannot write to the Finance directory. Keep it that way until
+the validated service list, the exact old and new digest references, the host
+layout and the signed one-use approval have been reviewed. The environment
+alone cannot authorize activation. For a future approved rollout the executor
+alone needs an explicit writable Finance directory in its systemd namespace.
+Keep the dispatcher isolated. Do not change directory ownership or grant
+the dispatcher Docker access. Verify the current Compose image for both
+services and test atomic replacement before any container is stopped.
+A failed preflight consumes the approval. Prepare a new request after review.
