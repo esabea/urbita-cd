@@ -93,5 +93,7 @@ The worker must acquire /opt/urbita-auth/production/.deploy.lock and
 the worker ownership and mode checks; do not replace lock files while any
 deployment process may hold them. The systemd filesystem restrictions and
 actual VPS ownership must be reviewed before enabling preparation. No automatic
-permission changes are made. A rollback tag alone does not protect against
-image prune -a; activation remains disabled pending durable rollback protection.
+permission changes are made. Auth staging creates a stopped, networkless rollback container before pulling
+the candidate. Never start it. It protects against image prune -a while retained,
+but not container prune or system prune; exclude these containers from cleanup.
+Activation remains disabled pending production compatibility validation.
