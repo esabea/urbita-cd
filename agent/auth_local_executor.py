@@ -49,6 +49,8 @@ def _prepare_images(request, state_db):
     from agent.staging import prepare as stage
     from agent.auth_production_probe import baseline, candidate_schema_contract
 
+    from agent.auth_crypto_probe import compare_crypto, evidence
+
     if request.get("service") != "urbita-auth" or request.get("mode") != "prepare":
         raise ValueError("Auth prepare required")
     image = request["image"]
@@ -75,9 +77,16 @@ def _prepare_images(request, state_db):
         candidate_schema = candidate_schema_contract(staged["candidate_image_id"])
         if previous_schema != candidate_schema:
             raise RuntimeError("Auth schema contract changed; manual review required")
+        ids = staged["previous_image_id"], staged["candidate_image_id"]
+        crypto = compare_crypto(*ids)
+        expected = evidence(*ids)
+        if json.dumps(crypto, sort_keys=True) != json.dumps(expected, sort_keys=True):
+            raise RuntimeError("Invalid Auth crypto evidence")
+        if plan_auth(DIRECTORY, image, project=PROJECT) != deployment:
+            raise RuntimeError("Auth changed during crypto verification")
         if baseline(DIRECTORY, PROJECT, image) != observed:
             raise RuntimeError("Auth baseline changed during preparation")
-        result = {"schema_contract": candidate_schema, "production_baseline": observed, "status": "images_staged", "deployment": deployment, "staged": staged,
+        result = {"synthetic_crypto": expected, "schema_contract": candidate_schema, "production_baseline": observed, "status": "images_staged", "deployment": deployment, "staged": staged,
                   "compatibility_validated": False, "activation_enabled": False}
         with closing(sqlite3.connect(state_db)) as db, db:
             db.execute("UPDATE auth_production_staging SET payload=? WHERE run_id=? AND attempt=?",

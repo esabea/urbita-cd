@@ -40,18 +40,26 @@ class AuthLocalExecutorTests(unittest.TestCase):
     @patch("agent.staging.prepare")
     @patch("agent.auth_production_probe.baseline")
     @patch("agent.auth_production_probe.candidate_schema_contract")
-    def test_stage_not_activation(self, schema, baseline, stage, verify, plan, inspect):
+    @patch("agent.auth_crypto_probe.compare_crypto")
+    def test_stage_not_activation(self, crypto, schema, baseline, stage, verify, plan, inspect):
         import tempfile
         from pathlib import Path
         from agent.auth_local_executor import _prepare_images as prepare_images
         plan.return_value = {"previous_image": IMAGE, "previous_image_id": "sha256:"+"b"*64}
         stage.return_value = {"previous_image_id": "sha256:"+"b"*64, "candidate_image_id": "sha256:"+"c"*64}
+        from agent.auth_crypto_probe import evidence
+        crypto.return_value = evidence(*stage.return_value.values())
         schema.return_value = {"query_count":6,"schema_fingerprint":"f"*64}
         baseline.return_value = {"image_id":"sha256:"+"b"*64, "container_id":"a"*64, "compatibility":{"schema_readable":True,"identity_fingerprint":"d"*64}}
         request = {"service":"urbita-auth", "mode":"prepare", "image":IMAGE, "run_id":1, "attempt":1}
         with tempfile.TemporaryDirectory() as directory:
             db = Path(directory)/"state.db"
             result = prepare_images(request, db)
+            import sqlite3
+            from contextlib import closing
+            with closing(sqlite3.connect(db)) as conn:
+                saved = json.loads(conn.execute("SELECT payload FROM auth_production_staging").fetchone()[0])
+            self.assertEqual(saved["synthetic_crypto"], crypto.return_value)
             self.assertEqual(result["status"], "images_staged")
             self.assertEqual(result["production_baseline"], baseline.return_value)
             self.assertEqual(result["schema_contract"], schema.return_value)
@@ -71,6 +79,14 @@ class AuthLocalExecutorTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "schema contract changed"):
                 prepare_images(request, Path(directory)/"state.db")
 
+
+        schema.side_effect = None
+        for invalid in ({}, dict(crypto.return_value, directions=True),
+                        dict(crypto.return_value, token="unexpected")):
+            crypto.return_value = invalid
+            with tempfile.TemporaryDirectory() as directory:
+                with self.assertRaisesRegex(RuntimeError, "crypto evidence"):
+                    prepare_images(request, Path(directory)/"state.db")
 
     def test_fixture_evidence_does_not_authorize_production(self):
         import tempfile
