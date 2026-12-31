@@ -17,8 +17,11 @@ def plan_auth(directory: Path, candidate: str, *, project: str):
         if result.returncode:
             raise RuntimeError("Auth inspection failed")
         return result.stdout.strip()
+    service = "auth-internal" if project == "urbita-internal" else "auth"
+    if project == "urbita-internal" and directory != Path("/opt/apps/urbita"):
+        raise ValueError("Unexpected shared project directory")
     cid = run("ps", "-q", "--filter", "label=com.docker.compose.project=" + project,
-              "--filter", "label=com.docker.compose.service=auth")
+              "--filter", "label=com.docker.compose.service=" + service)
     if not re.fullmatch(r"[a-f0-9]{12,64}", cid):
         raise ValueError("Expected exactly one running Auth container")
     if run("inspect", "--format", '{{index .Config.Labels "com.docker.compose.project.working_dir"}}', cid) != str(directory):

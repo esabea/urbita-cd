@@ -9,8 +9,8 @@ validate.yml checks immutable Finance release metadata from successful main CI. 
 ## Installation (not yet validated on Contabo)
 
 Confirm the actual Compose directory and project name first. Use the [restricted executor cutover checklist](deploy/restricted-executor.md).
-The new units replace the legacy agent.env installation. Only Finance dry-run
-and opt-in PREPARE are routed through the restricted executor.
+The new units replace the legacy agent.env installation. Finance dry-run, opt-in Finance PREPARE and opt-in shared Auth dry-run
+are supported. Production mutation remains disabled.
 
 
 After explicit review, systemctl enable --now urbita-cd.service. Inspect journalctl -u urbita-cd.service. Do not start before configuration is verified.

@@ -38,7 +38,9 @@ An empty response or retry means delivery has not been confirmed.
    stop the socket and executor. Preserve journals. Never replay requests or
    run both workers concurrently. Review before restoring the old installation.
 
-Only Finance dry-run and explicitly enabled Finance prepare are admitted.
+Finance dry-run and explicitly enabled Finance prepare are admitted.
+CD_AUTH_DRY_RUN_ENABLED=1 permits a read-only comparison of the shared
+Compose model. The candidate must change only the auth-internal image.
 Auth currently shares urbita-internal with API and photo-worker on this host.
 Do not use the standalone Auth project definition or enable mutations.
 No write access to the Finance Compose directory is granted by this rollout.

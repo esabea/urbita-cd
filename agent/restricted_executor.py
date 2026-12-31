@@ -47,13 +47,16 @@ def handle(number, token, key, floor):
             raise ValueError("Request title mismatch")
         allowed = request["mode"] in ("dry-run", "prepare") or (
             request["mode"] == "activate" and permitted())
-        if request["service"] != "urbita-finance" or not allowed:
+        allowed = (request["service"] == "urbita-finance" and allowed) or (
+            request["service"] == "urbita-auth" and request["mode"] == "dry-run"
+            and os.getenv("CD_AUTH_DRY_RUN_ENABLED") == "1")
+        if not allowed:
             from agent.requests import claim_with_issue, finish
             if claim_with_issue(DB, request, number):
                 finish(DB, request, "Operation disabled on this host. No deployment performed.")
             flush_results(token, DB)
             return known_issue(DB, number) and not any(row[2] == number for row in pending(DB))
-        process_issue(issue, request, FINANCE, DB)
+        process_issue(issue, request, FINANCE, DB, shared_auth=True)
     flush_results(token, DB)
     return known_issue(DB, number) and not any(row[2] == number for row in pending(DB))
 

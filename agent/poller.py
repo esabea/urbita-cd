@@ -59,7 +59,7 @@ def poll(token, key, directory, db):
         if len(issues) < 100:
             break
 
-def process_issue(issue, request, directory, db):
+def process_issue(issue, request, directory, db, *, shared_auth=False):
     if not claim_with_issue(db, request, int(issue['number'])):
         return
     try:
@@ -68,6 +68,12 @@ def process_issue(issue, request, directory, db):
             finish(db, request, dispatch(db, directory, request))
             return
         if request["service"] == "urbita-auth":
+            if shared_auth:
+                from agent.auth_shared import dry_run as shared_dry_run
+                if request["mode"] != "dry-run" or os.getenv("CD_AUTH_DRY_RUN_ENABLED") != "1":
+                    raise ValueError("Shared Auth mutation disabled")
+                finish(db, request, shared_dry_run(request))
+                return
             from agent.auth_local_executor import dry_run, prepare_images
             if request["mode"] == "dry-run" and os.environ.get("CD_AUTH_DRY_RUN_ENABLED") == "1":
                 finish(db, request, dry_run(request))
