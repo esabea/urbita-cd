@@ -35,8 +35,8 @@ Do not prune pins, restore PostgreSQL, migrate identity tables or rotate keys.
   no longer distributes compose.yaml or deploy.sh. Provision them separately.
 - Verify access from inside the systemd sandbox. ProtectSystem=strict and
   StateDirectory do not by themselves allow writes to the legacy locks under
-  /opt. Verify both existing lock files are regular, owned by urbita-cd and
-  mode 0600. Keep the same inodes and lock order. Do not grant broad directory
+  /opt. Auth opens existing locks read-only and obtains exclusive nonblocking Linux flock. Missing locks fail closed. Verify both existing lock files are regular, owned by urbita-cd and
+  mode 0600 with exactly one hard link. Keep the same inodes and lock order. Do not grant broad directory
   write access or bypass ownership validation.
 - Require fresh independently approved evidence for the exact image pair,
   schema, baseline container, compatibility fingerprint and rollback pin.

@@ -162,7 +162,7 @@ def validate_staged_fixture(state_db, run_id, attempt, *, network, env_file, sec
 
 def prepare_images(request, state_db):
     """Coordinate with the legacy deployment and image cleanup locks."""
-    from agent.operation_lock import deployment_lock
-    with deployment_lock(DIRECTORY / ".deploy.lock"):
-        with deployment_lock(DIRECTORY.parent / ".image-cleanup.lock"):
+    from agent.operation_lock import existing_auth_lock
+    with existing_auth_lock(DIRECTORY / ".deploy.lock"):
+        with existing_auth_lock(DIRECTORY.parent / ".image-cleanup.lock"):
             return _prepare_images(request, state_db)

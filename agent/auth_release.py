@@ -159,11 +159,11 @@ def _execute(db, request):
 
 
 def execute(request, state_db):
-    from agent.operation_lock import deployment_lock
+    from agent.operation_lock import deployment_lock, existing_auth_lock
     if parse(json.dumps(request))["service"] != "urbita-auth" or request["version"] != 2:
         raise ValueError("Auth release request required")
-    with deployment_lock(DIRECTORY / ".deploy.lock"), \
-            deployment_lock(DIRECTORY.parent / ".image-cleanup.lock"), \
+    with existing_auth_lock(DIRECTORY / ".deploy.lock"), \
+            existing_auth_lock(DIRECTORY.parent / ".image-cleanup.lock"), \
             deployment_lock(Path(str(state_db) + ".auth-prepare.lock")), \
             closing(sqlite3.connect(state_db)) as db:
         return _execute(db, request)

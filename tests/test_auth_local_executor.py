@@ -119,7 +119,7 @@ class AuthLocalExecutorTests(unittest.TestCase):
                 attach_fixture_evidence(db, 1, 1, fdb, 3, 1)
 
     @patch("agent.auth_local_executor._prepare_images")
-    @patch("agent.operation_lock.deployment_lock")
+    @patch("agent.operation_lock.existing_auth_lock")
     def test_legacy_lock_order(self, lock, prepare):
         from unittest.mock import call
         from agent.auth_local_executor import prepare_images
@@ -129,7 +129,7 @@ class AuthLocalExecutorTests(unittest.TestCase):
         prepare.assert_called_once_with({}, "state.db")
 
     @patch("agent.auth_local_executor._prepare_images")
-    @patch("agent.operation_lock.deployment_lock")
+    @patch("agent.operation_lock.existing_auth_lock")
     def test_legacy_lock_failure_blocks_prepare(self, lock, prepare):
         from agent.auth_local_executor import prepare_images
         lock.side_effect = PermissionError("lock unavailable")
