@@ -80,3 +80,18 @@ python -m unittest discover -s tests/integration -p test_real_auth.py -v
 ```
 
 The Linux runner uses a native temporary SQLite journal and POSIX lock, with the Docker CLI and local daemon socket. Docker socket access is privileged; run only on a trusted disposable test host. The suite validates direct journalled execution, rollback, injected observation failure, forced executor termination, concurrent reconciliation rejection and actual recovery. Separate real-image checks validate synthetic web/mobile session renewal. No production database, migrations or VPS access is involved. Production queue and Compose activation remain disabled. Local validation on 2026-12-31: full opt-in integration passed in 104.568 seconds, 128 regression tests passed, and the queried fixture resource filters returned no leftovers. Downloaded images remain cached.
+
+### Auth production request (staging only)
+
+Select urbita-auth in the manual deploy workflow and provide the production CI tag.
+Configure CD_AUTH_READ_TOKEN for release verification. Both CD_AUTH_DRY_RUN_ENABLED
+and CD_AUTH_PREPARE_ENABLED default to zero. Preparation does not start Auth,
+run migrations, or certify production compatibility.
+
+The worker must acquire /opt/urbita-auth/production/.deploy.lock and
+/opt/urbita-auth/.image-cleanup.lock in that order. Existing locks must satisfy
+the worker ownership and mode checks; do not replace lock files while any
+deployment process may hold them. The systemd filesystem restrictions and
+actual VPS ownership must be reviewed before enabling preparation. No automatic
+permission changes are made. A rollback tag alone does not protect against
+image prune -a; activation remains disabled pending durable rollback protection.

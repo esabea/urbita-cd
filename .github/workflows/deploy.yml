@@ -1,7 +1,13 @@
-name: Finance production preparation request
+name: Production preparation request
 on:
   workflow_dispatch:
     inputs:
+      service:
+        description: Service to prepare
+        type: choice
+        options: [urbita-finance, urbita-auth]
+        default: urbita-finance
+        required: true
       build_tag:
         description: "CI tag build/production/RUN_ID-ATTEMPT"
         required: true
@@ -21,9 +27,11 @@ jobs:
     if: github.ref == 'refs/heads/main'
     uses: ./.github/workflows/validate.yml
     with:
+      service: ${{ inputs.service }}
       build_tag: ${{ inputs.build_tag }}
     secrets:
       CD_FINANCE_READ_TOKEN: ${{ secrets.CD_FINANCE_READ_TOKEN }}
+      CD_AUTH_READ_TOKEN: ${{ secrets.CD_AUTH_READ_TOKEN }}
   publish:
     needs: validate
     if: github.ref == 'refs/heads/main' && needs.validate.outputs.image != ''
@@ -40,6 +48,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           CD_REQUEST_KEY: ${{ secrets.CD_REQUEST_KEY }}
+          CD_SERVICE: ${{ inputs.service }}
           CD_MODE: ${{ inputs.mode }}
           IMAGE: ${{ needs.validate.outputs.image }}
         run: |
