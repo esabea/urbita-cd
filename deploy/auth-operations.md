@@ -41,7 +41,12 @@ Do not prune pins, restore PostgreSQL, migrate identity tables or rotate keys.
 - Require fresh independently approved evidence for the exact image pair,
   schema, baseline container, compatibility fingerprint and rollback pin.
   Verify session continuity and configuration stability before enabling any
-  mutation. The production approval mechanism is intentionally unfinished.
+  mutation. Activation requires a PREPARE less than 30 minutes old and a successful
+  isolated probe for the staged pair. The worker checks freshness again before
+  recording the transition. Older records without a timestamp require a new
+  PREPARE. Rollback uses the current active journal entry and a new signed
+  request, independently of the original PREPARE age. Unknown phases block
+  operation. The production approval mechanism is intentionally unfinished.
 - ACTIVATE would require the candidate digest. ROLLBACK would require the previous
   digest and the current successful activation. Both use only the auth service,
   no build, no pull and no dependencies. The hard gate remains closed even if

@@ -8,7 +8,7 @@ import sqlite3
 import subprocess
 import time
 
-from agent.auth_compatibility import require_compatible
+from agent.auth_compatibility import parse_probe, require_compatible
 from agent.auth_crypto_probe import evidence
 from agent.auth_local_executor import DIRECTORY, PROJECT, inspect_compose
 from agent.auth_planning import plan_auth, AUTH_IMAGE
@@ -17,6 +17,25 @@ from agent.requests import parse
 
 # Hard gate until host permissions and production contract are independently verified.
 PRODUCTION_VALIDATED = False
+
+
+def _activation_checks(record, now):
+    prepared = record.get("prepared_at")
+    if type(prepared) is not int or not 0 <= now - prepared < 1800:
+        raise RuntimeError("Missing or stale Auth preparation")
+    plan = record["deployment"]
+    staged = record["staged"]
+    if (plan.get("service") != "urbita-auth" or plan.get("project") != PROJECT
+            or plan.get("migration_policy") != "shared-api-schema-no-auth-migrations"
+            or plan.get("change_required") is not True
+            or plan["previous_image"] == plan["candidate_image"]
+            or staged["previous_image_id"] == staged["candidate_image_id"]
+            or plan.get("previous_image_id") != staged["previous_image_id"]
+            or record["production_baseline"].get("image_id") != staged["previous_image_id"]):
+        raise RuntimeError("Inconsistent Auth preparation")
+    parse_probe(json.dumps(record["production_baseline"].get("compatibility")))
+    # The fixture has its own synthetic identity. Never compare its key to production.
+    parse_probe(json.dumps(record.get("isolated_compatibility")))
 
 
 def _docker(*args):
@@ -99,6 +118,8 @@ def _execute(db, request):
     if request["image"] != plan[target + "_image"]:
         raise ValueError("Approval digest mismatch")
     last = db.execute("SELECT prep,prep_attempt,phase,cid FROM auth_release_events ORDER BY rowid DESC LIMIT 1").fetchone()
+    if last and last[2] not in ("activating", "rolling_back", "blocked", "active", "rolled_back"):
+        raise RuntimeError("Unknown Auth journal phase")
     if last and last[2] in ("activating", "rolling_back", "blocked"):
         if mode != "reconcile" or last[:2] != key[:2]:
             raise RuntimeError("Unresolved Auth operation")
@@ -133,6 +154,7 @@ def _execute(db, request):
                 record.get("compatibility_validated") is not True or
                 db.execute("SELECT 1 FROM auth_release_events WHERE prep=? AND prep_attempt=?", key[:2]).fetchone()):
             raise RuntimeError("Fresh validated preparation required")
+        _activation_checks(record, int(time.time()))
         expected_cid = record["production_baseline"]["container_id"]
     else:
         if not last or last[:3] != (*key[:2], "active"):
@@ -143,6 +165,8 @@ def _execute(db, request):
     if before["container_id"] != expected_cid:
         raise RuntimeError("Auth container changed")
     parse(json.dumps(request))
+    if mode == "activate":
+        _activation_checks(record, int(time.time()))
     _save(db, key, "activating" if mode == "activate" else "rolling_back")
     try:
         _replace(request["image"])

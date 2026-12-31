@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import time
 
 from agent.auth_planning import plan_auth, AUTH_IMAGE
 
@@ -86,7 +87,7 @@ def _prepare_images(request, state_db):
             raise RuntimeError("Auth changed during crypto verification")
         if baseline(DIRECTORY, PROJECT, image) != observed:
             raise RuntimeError("Auth baseline changed during preparation")
-        result = {"synthetic_crypto": expected, "schema_contract": candidate_schema, "production_baseline": observed, "status": "images_staged", "deployment": deployment, "staged": staged,
+        result = {"prepared_at": int(time.time()), "synthetic_crypto": expected, "schema_contract": candidate_schema, "production_baseline": observed, "status": "images_staged", "deployment": deployment, "staged": staged,
                   "compatibility_validated": False, "activation_enabled": False}
         with closing(sqlite3.connect(state_db)) as db, db:
             db.execute("UPDATE auth_production_staging SET payload=? WHERE run_id=? AND attempt=?",

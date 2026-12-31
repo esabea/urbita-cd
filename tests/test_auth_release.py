@@ -1,11 +1,12 @@
 from datetime import datetime, timezone, timedelta
 import json
+import time
 import sqlite3
 import unittest
 from unittest.mock import patch
 
 from agent.auth_crypto_probe import evidence
-from agent.auth_release import _execute
+from agent.auth_release import _activation_checks, _execute
 from agent.requests import parse
 
 
@@ -19,8 +20,14 @@ class ReleaseTests(unittest.TestCase):
         self.data = dict(status="images_staged", activation_enabled=True,
                          compatibility_validated=True, synthetic_crypto=evidence(a,b),
                          staged=dict(previous_image_id=a, candidate_image_id=b),
-                         deployment=dict(previous_image=prefix+a, candidate_image=prefix+b),
-                         production_baseline=dict(container_id="old"))
+                         prepared_at=int(time.time()),
+                         isolated_compatibility=dict(schema_readable=True, identity_fingerprint="e"*64),
+                         deployment=dict(previous_image=prefix+a, candidate_image=prefix+b,
+                                         service="urbita-auth", project="urbita-auth-production",
+                                         previous_image_id=a, change_required=True,
+                                         migration_policy="shared-api-schema-no-auth-migrations"),
+                         production_baseline=dict(container_id="old", image_id=a, compatibility=dict(
+                             schema_readable=True, identity_fingerprint="f"*64)))
         self.db.execute("INSERT INTO auth_production_staging VALUES (1,1,?)", (json.dumps(self.data),))
         self.request = dict(version=2, service="urbita-auth", mode="activate", image=prefix+b,
                             run_id=2, attempt=1, prepare_run_id=1, prepare_attempt=1,
@@ -37,6 +44,7 @@ class ReleaseTests(unittest.TestCase):
     @patch("agent.auth_release._verify_images")
     @patch("agent.auth_release._observe", return_value={"container_id":"old"})
     def test_prepared_reconcile(self, observe, verify):
+        observe.return_value = self.data["production_baseline"]
         request = dict(self.request, mode="reconcile")
         self.assertIn("confirmed", _execute(self.db, request))
         self.db.execute("UPDATE auth_production_staging SET payload=?", (json.dumps(
@@ -95,3 +103,18 @@ class ReleaseTests(unittest.TestCase):
                     poll("fixture", b"fixture", Path(root), path)
                 execute.assert_called_once_with(request, path)
                 self.assertEqual(pending(path), [(2, 1, 7, "confirmed")])
+
+    def test_expiry_and_isolated_evidence(self):
+        now = self.data["prepared_at"]
+        _activation_checks(self.data, now+1799)
+        for changes in (dict(prepared_at=now-1800), dict(prepared_at=now+1),
+                        dict(prepared_at=True), dict(isolated_compatibility=None),
+                        dict(deployment=dict(self.data["deployment"], migration_policy="other"))):
+            with self.assertRaises((ValueError, RuntimeError)):
+                _activation_checks(dict(self.data, **changes), now)
+
+    def test_unknown_journal_phase_blocks(self):
+        self.test_disabled()
+        self.db.execute("INSERT INTO auth_release_events VALUES (1,1,2,1,'unknown',NULL,0)")
+        with self.assertRaisesRegex(RuntimeError, "Unknown Auth journal"):
+            _execute(self.db, dict(self.request, mode="reconcile", run_id=3))
