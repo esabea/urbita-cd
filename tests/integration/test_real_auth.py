@@ -144,6 +144,32 @@ else:
 """
                 self.assertEqual(docker("exec", previous, "python", "-c", verify, credentials, "check"), "session continuity verified")
                 docker("stop", previous)
+                if os.getenv("CD_REAL_AUTH_COMPOSE") == "1":
+                    from unittest.mock import patch
+                    from agent import auth_release
+                    import agent.auth_local_executor as local
+                    project_name = "urbita-cd-auth-test-" + suffix
+                    (root / ".env").write_text(env.read_text())
+                    (root / "compose.yaml").write_text(
+                        "services:\n  auth:\n    image: ${IMAGE:?required}\n"
+                        "    env_file: .env\n    volumes: ['./keys:/run/secrets:ro']\n"
+                        "networks:\n  default:\n    external: true\n    name: " + network + "\n")
+                    with patch.multiple(local, DIRECTORY=root, PROJECT=project_name), \
+                            patch.multiple(auth_release, DIRECTORY=root, PROJECT=project_name):
+                        try:
+                            for name, image_id in (("PREVIOUS_IMAGE", old), ("CANDIDATE_IMAGE", new),
+                                                   ("PREVIOUS_IMAGE", old)):
+                                auth_release._replace(os.environ[name])
+                                cid = docker("ps", "-q", "--filter",
+                                             "label=com.docker.compose.project=" + project_name)
+                                self.assertEqual(docker("inspect", "--format", "{{.Image}}", cid), image_id)
+                                self.assertEqual(docker("exec", cid, "python", "-c", verify, credentials, "check"),
+                                                 "session continuity verified")
+                        finally:
+                            subprocess.run(["docker", "compose", "-p", project_name, "-f", "compose.yaml",
+                                            "down", "--timeout", "5"], cwd=root, capture_output=True,
+                                           env=dict(os.environ, IMAGE=os.environ["PREVIOUS_IMAGE"]),
+                                           check=True, timeout=60)
                 candidate = start_session_service(new)
                 rotated_credentials = docker("exec", candidate, "python", "-c", verify, credentials, "rotate")
                 self.assertIn("mobile", json.loads(rotated_credentials))

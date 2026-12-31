@@ -14,6 +14,9 @@ def main():
                    image=os.environ["IMAGE"], run_id=int(os.environ["GITHUB_RUN_ID"]),
                    attempt=int(os.environ["GITHUB_RUN_ATTEMPT"]),
                    expires_at=(datetime.now(timezone.utc)+timedelta(minutes=30)).isoformat())
+    if request["mode"] in ("activate", "rollback", "reconcile"):
+        request.update(version=2, prepare_run_id=int(os.environ["CD_PREPARE_RUN"]),
+                       prepare_attempt=int(os.environ["CD_PREPARE_ATTEMPT"]))
     body = json.dumps(request, separators=(",", ":"), sort_keys=True)
     parse(body)
     signature = hmac.new(key, body.encode(), hashlib.sha256).hexdigest()

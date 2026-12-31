@@ -62,7 +62,7 @@ def _prepare_images(request, state_db):
             db.execute("CREATE TABLE IF NOT EXISTS auth_production_staging (run_id INTEGER, attempt INTEGER, payload TEXT NOT NULL, PRIMARY KEY(run_id, attempt))")
             if db.execute("SELECT 1 FROM auth_production_staging WHERE run_id=? AND attempt=?", identity).fetchone():
                 raise RuntimeError("Auth preparation already recorded")
-            db.execute("INSERT INTO auth_production_staging VALUES (?, ?, ?)", (*identity, '{"status":"started"}'))
+            db.execute("INSERT INTO auth_production_staging VALUES (?, ?, ?)", (*identity, json.dumps({"status":"started", "candidate_image":image})))
         deployment = plan_auth(DIRECTORY, image, project=PROJECT)
         inspect_compose(DIRECTORY, image)
         observed = baseline(DIRECTORY, PROJECT, image)

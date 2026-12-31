@@ -13,13 +13,22 @@ on:
         required: true
         type: string
       mode:
-        description: Execution mode (no deployment)
+        description: Manual operation (Auth mutations locked)
         type: choice
         options:
           - dry-run
           - prepare
+          - reconcile
         default: dry-run
         required: true
+      prepare_run:
+        description: Auth PREPARE run ID for reconciliation
+        type: string
+        required: false
+      prepare_attempt:
+        description: Auth PREPARE attempt for reconciliation
+        type: string
+        required: false
 permissions:
   contents: read
 jobs:
@@ -49,6 +58,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CD_REQUEST_KEY: ${{ secrets.CD_REQUEST_KEY }}
           CD_SERVICE: ${{ inputs.service }}
+          CD_PREPARE_RUN: ${{ inputs.prepare_run }}
+          CD_PREPARE_ATTEMPT: ${{ inputs.prepare_attempt }}
           CD_MODE: ${{ inputs.mode }}
           IMAGE: ${{ needs.validate.outputs.image }}
         run: |

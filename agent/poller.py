@@ -42,7 +42,7 @@ def poll(token, key, directory, db):
     for page in range(1, 21):
         issues = api(f"/issues?state=open&per_page=100&page={page}", token)
         for issue in issues:
-            if "pull_request" in issue or not issue["title"].startswith(("CD dry-run ", "CD prepare ")):
+            if "pull_request" in issue or not issue["title"].startswith(("CD dry-run ", "CD prepare ", "CD activate ", "CD rollback ", "CD reconcile ")):
                 continue
             if known_issue(db, int(issue["number"])):
                 continue
@@ -61,6 +61,10 @@ def poll(token, key, directory, db):
                     elif request["mode"] == "prepare" and os.environ.get("CD_AUTH_PREPARE_ENABLED") == "1":
                         prepare_images(request, db)
                         finish(db, request, "Auth images staged. Production compatibility pending. Activation disabled.")
+                    elif request["version"] == 2 and os.environ.get(
+                            "CD_AUTH_" + request["mode"].upper() + "_ENABLED") == "1":
+                        from agent.auth_release import execute
+                        finish(db, request, execute(request, db))
                     else:
                         raise ValueError("Auth operation disabled locally")
                     continue
