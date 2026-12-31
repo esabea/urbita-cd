@@ -1,4 +1,4 @@
-"""One-shot approval of an exact, delivered PREPARE. No service is live yet."""
+"""One-shot approval of an exact, delivered PREPARE. Only Finance supports host activation."""
 from contextlib import closing
 import json
 import os
@@ -10,7 +10,7 @@ import time
 
 from agent.requests import parse
 
-VALIDATED_SERVICES = frozenset()
+VALIDATED_SERVICES = frozenset({'urbita-finance'})
 
 
 def register(path, request, result, deployment, staged, revision=None):

@@ -66,3 +66,8 @@ Keep the dispatcher isolated. Do not change directory ownership or grant
 the dispatcher Docker access. Verify the current Compose image for both
 services and test atomic replacement before any container is stopped.
 A failed preflight consumes the approval. Prepare a new request after review.
+
+Finance requires CD_FINANCE_PREPARE_ID=RUN-ATTEMPT matching the delivered
+one-use preparation and both verified image references. The VPS operations
+lock covers revalidation, activation, observation and any immediate rollback.
+Remove temporary write access and activation settings after the operation.

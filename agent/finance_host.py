@@ -28,6 +28,11 @@ def check_host(path, directory, request, approval):
     if (not permitted() or Path(path) != STATE or Path(directory) != DIRECTORY
             or request["service"] != "urbita-finance" or request["mode"] != "activate"):
         raise RuntimeError("Finance host activation disabled")
+    identity = (request.get("prepare_run_id"), request.get("prepare_attempt"))
+    if (any(type(n) is not int or n <= 0 for n in identity)
+            or os.getenv("CD_FINANCE_PREPARE_ID") != "%d-%d" % identity
+            or identity != (approval.get("run"), approval.get("attempt"))):
+        raise RuntimeError("Finance PREPARE not authorized on this host")
     old = os.getenv("CD_FINANCE_VERIFIED_PREVIOUS", "")
     new = os.getenv("CD_FINANCE_VERIFIED_CANDIDATE", "")
     if (not REFERENCE.fullmatch(old) or not REFERENCE.fullmatch(new) or old == new
