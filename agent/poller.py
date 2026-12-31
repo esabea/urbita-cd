@@ -55,10 +55,14 @@ def poll(token, key, directory, db):
                 continue
             try:
                 if request["service"] == "urbita-auth":
-                    if request["mode"] != "dry-run" or os.environ.get("CD_AUTH_DRY_RUN_ENABLED") != "1":
+                    from agent.auth_local_executor import dry_run, prepare_images
+                    if request["mode"] == "dry-run" and os.environ.get("CD_AUTH_DRY_RUN_ENABLED") == "1":
+                        finish(db, request, dry_run(request))
+                    elif request["mode"] == "prepare" and os.environ.get("CD_AUTH_PREPARE_ENABLED") == "1":
+                        prepare_images(request, db)
+                        finish(db, request, "Auth images staged. Production compatibility pending. Activation disabled.")
+                    else:
                         raise ValueError("Auth operation disabled locally")
-                    from agent.auth_local_executor import dry_run
-                    finish(db, request, dry_run(request))
                     continue
                 if request["service"] != "urbita-finance":
                     raise ValueError("Unsupported service")

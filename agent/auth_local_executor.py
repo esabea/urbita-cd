@@ -40,7 +40,7 @@ def dry_run(request):
             "Activation disabled; compatibility validation pending.")
 
 
-def prepare_images(request, state_db):
+def _prepare_images(request, state_db):
     """Stage immutable images only; never authorize activation."""
     from contextlib import closing
     import sqlite3
@@ -108,3 +108,10 @@ def attach_fixture_evidence(state_db, run_id, attempt, fixture_db, fixture_run_i
             db.execute("UPDATE auth_production_staging SET payload=? WHERE run_id=? AND attempt=?",
                        (json.dumps(record, sort_keys=True), run_id, attempt))
             return record
+
+def prepare_images(request, state_db):
+    """Coordinate with the legacy deployment and image cleanup locks."""
+    from agent.operation_lock import deployment_lock
+    with deployment_lock(DIRECTORY / ".deploy.lock"):
+        with deployment_lock(DIRECTORY.parent / ".image-cleanup.lock"):
+            return _prepare_images(request, state_db)

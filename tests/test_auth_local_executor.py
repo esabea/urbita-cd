@@ -41,7 +41,7 @@ class AuthLocalExecutorTests(unittest.TestCase):
     def test_stage_not_activation(self, stage, verify, plan, inspect):
         import tempfile
         from pathlib import Path
-        from agent.auth_local_executor import prepare_images
+        from agent.auth_local_executor import _prepare_images as prepare_images
         plan.return_value = {"previous_image": IMAGE, "previous_image_id": "sha256:"+"b"*64}
         stage.return_value = {"candidate_image_id": "sha256:"+"c"*64}
         request = {"service":"urbita-auth", "mode":"prepare", "image":IMAGE, "run_id":1, "attempt":1}
@@ -85,3 +85,22 @@ class AuthLocalExecutorTests(unittest.TestCase):
             persist_preparation(fdb, fixture)
             with self.assertRaises(ValueError):
                 attach_fixture_evidence(db, 1, 1, fdb, 3, 1)
+
+    @patch("agent.auth_local_executor._prepare_images")
+    @patch("agent.operation_lock.deployment_lock")
+    def test_legacy_lock_order(self, lock, prepare):
+        from unittest.mock import call
+        from agent.auth_local_executor import prepare_images
+        prepare_images({}, "state.db")
+        self.assertEqual(lock.call_args_list, [call(DIRECTORY / ".deploy.lock"),
+                                               call(DIRECTORY.parent / ".image-cleanup.lock")])
+        prepare.assert_called_once_with({}, "state.db")
+
+    @patch("agent.auth_local_executor._prepare_images")
+    @patch("agent.operation_lock.deployment_lock")
+    def test_legacy_lock_failure_blocks_prepare(self, lock, prepare):
+        from agent.auth_local_executor import prepare_images
+        lock.side_effect = PermissionError("lock unavailable")
+        with self.assertRaises(PermissionError):
+            prepare_images({}, "state.db")
+        prepare.assert_not_called()
