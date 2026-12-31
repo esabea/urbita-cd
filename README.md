@@ -81,7 +81,7 @@ python -m unittest discover -s tests/integration -p test_real_auth.py -v
 
 The Linux runner uses a native temporary SQLite journal and POSIX lock, with the Docker CLI and local daemon socket. Docker socket access is privileged; run only on a trusted disposable test host. The suite validates direct journalled execution, rollback, injected observation failure, forced executor termination, concurrent reconciliation rejection and actual recovery. Separate real-image checks validate synthetic web/mobile session renewal. No production database, migrations or VPS access is involved. Production queue and Compose activation remain disabled. Local validation on 2026-12-31: full opt-in integration passed in 104.568 seconds, 128 regression tests passed, and the queried fixture resource filters returned no leftovers. Downloaded images remain cached.
 
-### Auth production request (staging only)
+### Auth production request (preparation and reconciliation)
 
 Select urbita-auth in the manual deploy workflow and provide the production CI tag.
 Configure CD_AUTH_READ_TOKEN for release verification. Both CD_AUTH_DRY_RUN_ENABLED
@@ -97,3 +97,6 @@ permission changes are made. Auth staging creates a stopped, networkless rollbac
 the candidate. Never start it. It protects against image prune -a while retained,
 but not container prune or system prune; exclude these containers from cleanup.
 Activation remains disabled pending production compatibility validation.
+
+See [Auth operations](deploy/auth-operations.md) for the manual request protocol,
+local reproduction, interruption handling and host prerequisites.
