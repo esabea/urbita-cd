@@ -54,6 +54,8 @@ def poll(token, key, directory, db):
             if not claim_with_issue(db, request, int(issue['number'])):
                 continue
             try:
+                if request["service"] != "urbita-finance":
+                    raise ValueError("Auth operational executor not enabled")
                 if request["mode"] == "prepare":
                     if os.environ.get("CD_PREPARE_ENABLED") != "1":
                         raise ValueError("Prepare disabled locally")

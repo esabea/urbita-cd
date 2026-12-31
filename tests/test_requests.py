@@ -35,3 +35,22 @@ class RequestTests(unittest.TestCase):
             path = Path(directory)/"state.db"
             self.assertTrue(claim(path, self.data))
             self.assertFalse(claim(path, self.data))
+
+    def test_auth_protocol(self):
+        self.data["service"] = "urbita-auth"
+        self.data["image"] = "ghcr.io/esabea/urbita-auth@sha256:" + "b"*64
+        for mode in ("dry-run", "prepare"):
+            self.data["mode"] = mode
+            self.assertEqual(parse(json.dumps(self.data), self.now), self.data)
+        self.data["mode"] = "activate"
+        with self.assertRaises(ValueError):
+            parse(json.dumps(self.data), self.now)
+
+    def test_cross_service_digest_rejected(self):
+        self.data["service"] = "urbita-auth"
+        with self.assertRaises(ValueError):
+            parse(json.dumps(self.data), self.now)
+        self.data["service"] = "urbita-finance"
+        self.data["image"] = "ghcr.io/esabea/urbita-auth@sha256:" + "b"*64
+        with self.assertRaises(ValueError):
+            parse(json.dumps(self.data), self.now)

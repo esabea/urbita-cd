@@ -9,9 +9,11 @@ def parse(body, now=None):
     data = json.loads(body)
     if not isinstance(data, dict) or set(data) != {"version","service","mode","image","run_id","attempt","expires_at"}:
         raise ValueError("Invalid request fields")
-    if type(data["version"]) is not int or data["version"] != 1 or data["service"] != "urbita-finance" or data["mode"] not in ("dry-run", "prepare"):
+    allowed = {"urbita-finance": ("dry-run", "prepare"), "urbita-auth": ("dry-run", "prepare")}
+    service = data["service"]
+    if type(data["version"]) is not int or data["version"] != 1 or not isinstance(service, str) or service not in allowed or data["mode"] not in allowed[service]:
         raise ValueError("Unsupported request")
-    if not isinstance(data["image"], str) or not re.fullmatch(r"ghcr\.io/esabea/urbita-finance@sha256:[a-f0-9]{64}", data["image"]):
+    if not isinstance(data["image"], str) or not re.fullmatch(r"ghcr\.io/esabea/" + re.escape(service) + r"@sha256:[a-f0-9]{64}", data["image"]):
         raise ValueError("Invalid digest")
     for key in ("run_id", "attempt"):
         if type(data[key]) is not int or data[key] <= 0:

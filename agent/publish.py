@@ -10,7 +10,7 @@ def main():
     key = os.environ["CD_REQUEST_KEY"].encode()
     if len(key) < 32:
         raise ValueError("Request key too short")
-    request = dict(version=1, service="urbita-finance", mode=os.environ.get("CD_MODE", "dry-run"),
+    request = dict(version=1, service=os.environ.get("CD_SERVICE", "urbita-finance"), mode=os.environ.get("CD_MODE", "dry-run"),
                    image=os.environ["IMAGE"], run_id=int(os.environ["GITHUB_RUN_ID"]),
                    attempt=int(os.environ["GITHUB_RUN_ATTEMPT"]),
                    expires_at=(datetime.now(timezone.utc)+timedelta(minutes=30)).isoformat())
