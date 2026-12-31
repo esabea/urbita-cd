@@ -15,7 +15,7 @@ from agent.revisions import probe
 from agent.local_executor import deployment_lock
 
 def execute(directory, candidate, run_id, attempt, *, journal, approved_image,
-            backup_directory, pg_service, pg_database, revision_probe=probe):
+            backup_directory, pg_service, pg_database, revision_probe=probe, before_activate=None):
     """revision_probe must independently read live DB and image heads.
     Returns (database revisions, previous heads, candidate heads).
     No schema changes are allowed in this pilot.
@@ -71,6 +71,8 @@ def execute(directory, candidate, run_id, attempt, *, journal, approved_image,
             require_no_migration(current,target)
             if current != details["revision"]:
                 raise RuntimeError("Database revision changed during preparation")
+            if before_activate is not None:
+                before_activate(details)
         except Exception:
             phase("preparation_failed")
             raise

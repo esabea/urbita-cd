@@ -41,3 +41,15 @@ def require_compatible(previous, candidate):
     if old != new:
         raise RuntimeError("Auth signing identity changed; manual review required")
     return True
+
+# Extract only the SQL required by the candidate ORM, without connecting to a
+# database or loading production configuration or signing keys.
+SCHEMA_CONTRACT = """
+import json
+from sqlalchemy import select
+from sqlalchemy.dialects import postgresql
+from urbita_auth.models import Base
+print(json.dumps([str(select(t).limit(0).compile(
+    dialect=postgresql.dialect(), compile_kwargs={'literal_binds': True}))
+    for t in Base.metadata.sorted_tables]))
+"""

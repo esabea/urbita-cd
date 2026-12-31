@@ -61,3 +61,10 @@ class ReconcileTests(unittest.TestCase):
         self.m["probe"].return_value = (["other"],["rev"],["rev"])
         with self.assertRaises((RuntimeError,ValueError)): self.run_reconcile()
         self.assertEqual(self.state(),"activating")
+
+    def test_duplicate_journal_rows_fail_closed(self):
+        with sqlite3.connect(self.journal) as db:
+            db.execute("INSERT INTO deployments SELECT * FROM deployments")
+        with self.assertRaisesRegex(RuntimeError, "phase conflict"):
+            self.run_reconcile()
+        self.assertEqual(self.state(), "activating")

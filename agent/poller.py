@@ -34,6 +34,10 @@ def authorize(issue, token, key):
     if (run["path"] != ".github/workflows/deploy.yml" or run["head_branch"] != "main"
             or run["event"] != "workflow_dispatch" or run["conclusion"] != "success"):
         raise ValueError("Workflow not authorized or not complete")
+    if request["mode"] == "activate" and (
+            run.get("id") != request["run_id"] or run.get("run_attempt") != request["attempt"]
+            or run.get("status") != "completed" or request["attempt"] != 1):
+        raise ValueError("Fresh completed manual activation required")
     if issue["user"]["login"] != "github-actions[bot]":
         raise ValueError("Unexpected issue author")
     return request
@@ -42,7 +46,7 @@ def poll(token, key, directory, db):
     for page in range(1, 21):
         issues = api(f"/issues?state=open&per_page=100&page={page}", token)
         for issue in issues:
-            if "pull_request" in issue or not issue["title"].startswith(("CD dry-run ", "CD prepare ")):
+            if "pull_request" in issue or not issue["title"].startswith(("CD dry-run ", "CD prepare ", "CD activate ", "CD rollback ", "CD reconcile ")):
                 continue
             if known_issue(db, int(issue["number"])):
                 continue
@@ -54,10 +58,32 @@ def poll(token, key, directory, db):
             if not claim_with_issue(db, request, int(issue['number'])):
                 continue
             try:
+                if request["mode"] == "activate":
+                    from agent.activation_policy import dispatch
+                    finish(db, request, dispatch(db, directory, request))
+                    continue
+                if request["service"] == "urbita-auth":
+                    from agent.auth_local_executor import dry_run, prepare_images
+                    if request["mode"] == "dry-run" and os.environ.get("CD_AUTH_DRY_RUN_ENABLED") == "1":
+                        finish(db, request, dry_run(request))
+                    elif request["mode"] == "prepare" and os.environ.get("CD_AUTH_PREPARE_ENABLED") == "1":
+                        from agent.activation_policy import register
+                        record = prepare_images(request, db)
+                        register(db, request, "Auth images staged. Production compatibility pending. Activation disabled.",
+                                 record["deployment"], record["staged"])
+                    elif request["version"] == 2 and os.environ.get(
+                            "CD_AUTH_" + request["mode"].upper() + "_ENABLED") == "1":
+                        from agent.auth_release import execute
+                        finish(db, request, execute(request, db))
+                    else:
+                        raise ValueError("Auth operation disabled locally")
+                    continue
+                if request["service"] != "urbita-finance":
+                    raise ValueError("Unsupported service")
                 if request["mode"] == "prepare":
                     if os.environ.get("CD_PREPARE_ENABLED") != "1":
                         raise ValueError("Prepare disabled locally")
-                    finish(db, request, prepare(directory, request))
+                    prepare(directory, request, state_db=db)
                     continue
                 if request["mode"] != "dry-run":
                     raise ValueError("Effective deployment disabled")

@@ -7,6 +7,7 @@ from agent.deployment import plan
 from agent.revisions import probe
 from agent.migrations import require_no_migration
 from agent.health import check
+from agent.journal import require_single_transition
 
 def reconcile(directory, journal, run_id, attempt):
     if not Path(journal).is_absolute() or not Path(journal).is_file():
@@ -41,5 +42,5 @@ def reconcile(directory, journal, run_id, attempt):
             current, previous, target = probe(directory,details,details)
             for revision in (previous,target,details["revision"]):
                 require_no_migration(current,revision)
-            db.execute("UPDATE deployments SET phase=?,details=? WHERE run_id=? AND attempt=?", (terminal,json.dumps(details),run_id,attempt))
+            require_single_transition(db.execute("UPDATE deployments SET phase=?,details=? WHERE run_id=? AND attempt=? AND phase=?", (terminal,json.dumps(details),run_id,attempt,row[0])))
             return terminal
