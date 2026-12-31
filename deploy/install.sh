@@ -9,19 +9,42 @@ source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 command -v python3 >/dev/null
 command -v docker >/dev/null
 getent group docker >/dev/null
-if systemctl is-active --quiet urbita-cd.service; then
+if systemctl is-active --quiet urbita-cd.service urbita-cd-executor.socket urbita-cd-executor.service; then
   echo "Stop existing agent explicitly before upgrading"; exit 1
 fi
 if ! id urbita-cd >/dev/null 2>&1; then
   useradd --system --user-group --no-create-home --shell /usr/sbin/nologin urbita-cd
 fi
+if id -nG urbita-cd | tr ' ' '\n' | grep -Eq '^(docker|sudo|wheel)$'; then
+  echo "Remove privileged memberships before installation"; exit 1
+fi
+python3 -I - "$target" <<'PY'
+import os, stat, sys
+from pathlib import Path
+target = Path(sys.argv[1])
+for path in (*reversed(target.parents), target, target / "agent"):
+    if os.path.lexists(path):
+        st = path.lstat()
+        if not stat.S_ISDIR(st.st_mode) or st.st_uid or st.st_mode & 0o022:
+            raise SystemExit("Unsafe installation directory")
+for path in (target, target / "agent"):
+    if any((path / name).is_symlink() for name in ("__init__.py", "__pycache__")):
+        raise SystemExit("Unsafe Python installation")
+PY
+[[ ! -L /etc/urbita-cd && $(stat -c '%u:%a' /etc/urbita-cd) == 0:700 ]] || {
+  echo "Require a root-owned 0700 configuration directory"; exit 1
+}
+for file in discovery.env executor.env; do
+  path=/etc/urbita-cd/$file
+  [[ -f "$path" && ! -L "$path" && $(stat -c '%u:%a' "$path") == 0:600 ]] || {
+    echo "Provision root-owned mode 0600 $file before installing"; exit 1
+  }
+done
 install -d -o root -g root -m 0755 "$target" "$target/agent"
 install -o root -g root -m 0644 "$source_dir"/agent/*.py "$target/agent/"
-install -d -o root -g root -m 0700 /etc/urbita-cd
-if [[ ! -e /etc/urbita-cd/agent.env ]]; then
-  install -o root -g root -m 0600 "$source_dir/deploy/agent.env.example" /etc/urbita-cd/agent.env
-fi
-sed "s|@INSTALL_DIR@|$target|g" "$source_dir/deploy/urbita-cd.service" > /etc/systemd/system/urbita-cd.service
-chmod 0644 /etc/systemd/system/urbita-cd.service
+for unit in urbita-cd.service urbita-cd-executor.socket urbita-cd-executor.service; do
+  sed "s|@INSTALL_DIR@|$target|g" "$source_dir/deploy/$unit" > "/etc/systemd/system/$unit"
+  chmod 0644 "/etc/systemd/system/$unit"
+done
 systemctl daemon-reload
-echo "Installed but not enabled or started. Configure credentials and verify permissions first."
+echo "Installed. Services remain stopped."

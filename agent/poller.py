@@ -55,52 +55,62 @@ def poll(token, key, directory, db):
             except Exception:
                 LOG.warning("Request %s not authorized or not ready", issue["number"])
                 continue
-            if not claim_with_issue(db, request, int(issue['number'])):
-                continue
-            try:
-                if request["mode"] == "activate":
-                    from agent.activation_policy import dispatch
-                    finish(db, request, dispatch(db, directory, request))
-                    continue
-                if request["service"] == "urbita-auth":
-                    from agent.auth_local_executor import dry_run, prepare_images
-                    if request["mode"] == "dry-run" and os.environ.get("CD_AUTH_DRY_RUN_ENABLED") == "1":
-                        finish(db, request, dry_run(request))
-                    elif request["mode"] == "prepare" and os.environ.get("CD_AUTH_PREPARE_ENABLED") == "1":
-                        from agent.activation_policy import register
-                        record = prepare_images(request, db)
-                        register(db, request, "Auth images staged. Production compatibility pending. Activation disabled.",
-                                 record["deployment"], record["staged"])
-                    elif request["version"] == 2 and os.environ.get(
-                            "CD_AUTH_" + request["mode"].upper() + "_ENABLED") == "1":
-                        from agent.auth_release import execute
-                        finish(db, request, execute(request, db))
-                    else:
-                        raise ValueError("Auth operation disabled locally")
-                    continue
-                if request["service"] != "urbita-finance":
-                    raise ValueError("Unsupported service")
-                if request["mode"] == "prepare":
-                    if os.environ.get("CD_PREPARE_ENABLED") != "1":
-                        raise ValueError("Prepare disabled locally")
-                    prepare(directory, request, state_db=db)
-                    continue
-                if request["mode"] != "dry-run":
-                    raise ValueError("Effective deployment disabled")
-                verify_available(request["image"])
-                deployment = plan(directory, request["image"])
-                result = ("Dry-run passed. No deployment performed.\n"
-                          + "Current: " + deployment["previous_image"] + "\n"
-                          + "Candidate: " + deployment["candidate_image"] + "\n"
-                          + "Migration policy: manual review required.")
-                metrics.increment("urbita_cd_dry_runs_success_total")
-            except Exception:
-                result = "Request failed. Inspect local agent logs and configuration."
-                metrics.increment("urbita_cd_dry_runs_failure_total")
-                LOG.error("Preflight failed for issue %s", issue["number"])
-            finish(db, request, result)
+            process_issue(issue, request, directory, db)
         if len(issues) < 100:
             break
+
+def process_issue(issue, request, directory, db, *, shared_auth=False):
+    if not claim_with_issue(db, request, int(issue['number'])):
+        return
+    try:
+        if request["mode"] == "activate":
+            from agent.activation_policy import dispatch
+            finish(db, request, dispatch(db, directory, request))
+            return
+        if request["service"] == "urbita-auth":
+            if shared_auth:
+                from agent.auth_shared import dry_run as shared_dry_run
+                if request["mode"] != "dry-run" or os.getenv("CD_AUTH_DRY_RUN_ENABLED") != "1":
+                    raise ValueError("Shared Auth mutation disabled")
+                finish(db, request, shared_dry_run(request))
+                return
+            from agent.auth_local_executor import dry_run, prepare_images
+            if request["mode"] == "dry-run" and os.environ.get("CD_AUTH_DRY_RUN_ENABLED") == "1":
+                finish(db, request, dry_run(request))
+            elif request["mode"] == "prepare" and os.environ.get("CD_AUTH_PREPARE_ENABLED") == "1":
+                from agent.activation_policy import register
+                record = prepare_images(request, db)
+                register(db, request, "Auth images staged. Production compatibility pending. Activation disabled.",
+                         record["deployment"], record["staged"])
+            elif request["version"] == 2 and os.environ.get(
+                    "CD_AUTH_" + request["mode"].upper() + "_ENABLED") == "1":
+                from agent.auth_release import execute
+                finish(db, request, execute(request, db))
+            else:
+                raise ValueError("Auth operation disabled locally")
+            return
+        if request["service"] != "urbita-finance":
+            raise ValueError("Unsupported service")
+        if request["mode"] == "prepare":
+            if os.environ.get("CD_PREPARE_ENABLED") != "1":
+                raise ValueError("Prepare disabled locally")
+            prepare(directory, request, state_db=db)
+            return
+        if request["mode"] != "dry-run":
+            raise ValueError("Effective deployment disabled")
+        verify_available(request["image"])
+        deployment = plan(directory, request["image"])
+        result = ("Dry-run passed. No deployment performed.\n"
+                  + "Current: " + deployment["previous_image"] + "\n"
+                  + "Candidate: " + deployment["candidate_image"] + "\n"
+                  + "Migration policy: manual review required.")
+        metrics.increment("urbita_cd_dry_runs_success_total")
+    except Exception:
+        result = "Request failed. Inspect local agent logs and configuration."
+        metrics.increment("urbita_cd_dry_runs_failure_total")
+        LOG.error("Preflight failed for issue %s", issue["number"])
+    finish(db, request, result)
+
 
 def flush_results(token, db):
     for run_id, attempt, issue, result in pending(db):

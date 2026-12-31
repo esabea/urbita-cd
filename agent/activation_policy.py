@@ -84,7 +84,9 @@ def revalidate(path, request, approval):
 def dispatch(path, directory, request):
     service = request["service"]
     flag = {"urbita-auth":"CD_AUTH_ACTIVATE_ENABLED", "urbita-finance":"CD_FINANCE_ACTIVATE_ENABLED"}[service]
-    if service not in VALIDATED_SERVICES or os.getenv(flag) != "1":
+    from agent.finance_host import check_host, permitted
+    if (service not in VALIDATED_SERVICES or os.getenv(flag) != "1"
+            or (service == "urbita-finance" and not permitted())):
         raise RuntimeError("Production activation disabled")
     approval = reserve(path, request)
     if service == "urbita-auth":
@@ -93,8 +95,11 @@ def dispatch(path, directory, request):
     from agent.database_targets import FINANCE
     from agent.orchestrator import execute
 
+    check_host(path, directory, request, approval)
+
     def recheck(details):
         revalidate(path, request, approval)
+        check_host(path, directory, request, approval)
         if (details["previous_image"] != approval["previous"]
                 or details["previous_image_id"] != approval["old_id"]
                 or details["candidate_image_id"] != approval["new_id"]
@@ -103,5 +108,5 @@ def dispatch(path, directory, request):
 
     return execute(directory, request["image"], request["run_id"], request["attempt"],
                    journal=Path(str(path)+".finance"), approved_image=approval["image"],
-                   backup_directory=Path("/var/lib/urbita-cd/backups/finance"),
+                   backup_directory=Path("/var/lib/urbita-cd-executor/backups/finance"),
                    pg_service="finance", pg_database=FINANCE.database, before_activate=recheck)

@@ -1,25 +1,27 @@
 [Unit]
-Description=Urbita CD pull-based dry-run agent
+Description=Urbita CD queue discovery
 Wants=network-online.target
-After=network-online.target docker.service
+Requires=urbita-cd-executor.socket
+After=network-online.target urbita-cd-executor.socket
 
 [Service]
-Type=simple
 User=urbita-cd
 Group=urbita-cd
-SupplementaryGroups=docker
 WorkingDirectory=@INSTALL_DIR@
-EnvironmentFile=/etc/urbita-cd/agent.env
-Environment=PYTHONDONTWRITEBYTECODE=1
-ExecStart=/usr/bin/python3 -m agent.poller
+EnvironmentFile=/etc/urbita-cd/discovery.env
+ExecStart=/usr/bin/python3 -E -s -B -m agent.dispatcher
 Restart=on-failure
 RestartSec=10
 UMask=0077
-StateDirectory=urbita-cd
 NoNewPrivileges=true
+CapabilityBoundingSet=
 PrivateTmp=true
+PrivateDevices=true
 ProtectSystem=strict
 ProtectHome=true
+InaccessiblePaths=-/run/docker.sock -/var/lib/urbita-cd-executor -/etc/urbita-cd
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictSUIDSGID=true
 
 [Install]
 WantedBy=multi-user.target

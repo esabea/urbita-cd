@@ -16,6 +16,16 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m unittest discover -s tests -v
+      - name: Validate restricted executor and dispatcher
+        run: |
+          set -euo pipefail
+          bash -n deploy/install.sh
+          mkdir -p "$RUNNER_TEMP/units"
+          for file in deploy/urbita-cd*.service deploy/urbita-cd*.socket; do
+            sed "s|@INSTALL_DIR@|/opt/apps/urbita/urbita-cd|g" "$file" > "$RUNNER_TEMP/units/${file##*/}"
+          done
+          systemd-analyze verify "$RUNNER_TEMP"/units/urbita-cd*
+          docker run --rm --network none --read-only --tmpfs /tmp -e CD_SOCKET_TEST=1 -v "$PWD:/src:ro" -w /src python:3.14-slim python -E -s -B -m unittest discover -s tests/integration -p test_executor_socket.py
   postgres-integration:
     runs-on: ubuntu-latest
     timeout-minutes: 15

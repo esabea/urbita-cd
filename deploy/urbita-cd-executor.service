@@ -1,0 +1,24 @@
+[Unit]
+Description=Restricted Urbita release executor
+Requires=docker.service urbita-cd-executor.socket
+After=docker.service network-online.target urbita-cd-executor.socket
+
+[Service]
+User=root
+Group=root
+WorkingDirectory=@INSTALL_DIR@
+EnvironmentFile=/etc/urbita-cd/executor.env
+Environment=DOCKER_CONFIG=/etc/urbita-cd/docker
+ExecStart=/usr/bin/python3 -E -s -B -m agent.restricted_executor
+StateDirectory=urbita-cd-executor
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=true
+CapabilityBoundingSet=
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictSUIDSGID=true
+TimeoutStopSec=15min

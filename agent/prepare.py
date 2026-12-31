@@ -33,7 +33,7 @@ def prepare(directory, request, *, state_db=None):
     LOG.info("Prepare phase: revisions")
     current, previous, candidate = probe(directory, deployment, staged)
     LOG.info("Prepare phase: backup directory")
-    target = Path("/var/lib/urbita-cd/backups/finance")
+    target = Path("/var/lib/urbita-cd-executor/backups/finance")
     target.mkdir(mode=0o700, parents=True, exist_ok=True)
     LOG.info("Prepare phase: backup")
     archive = backup(target, "finance", FINANCE.database, request["run_id"], request["attempt"])

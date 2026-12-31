@@ -1,0 +1,13 @@
+[Unit]
+Description=Local Urbita release request socket
+
+[Socket]
+ListenStream=/run/urbita-cd-executor.sock
+SocketUser=root
+SocketGroup=urbita-cd
+SocketMode=0660
+RemoveOnStop=true
+Backlog=8
+
+[Install]
+WantedBy=sockets.target
