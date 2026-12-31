@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import subprocess
+import re
 
 from agent.auth_planning import AUTH_IMAGE, plan_auth
 
@@ -52,6 +53,41 @@ def validate_overlay(image):
     if render(image) != expected or plan_auth(DIRECTORY, image, project=PROJECT) != before:
         raise RuntimeError("Unexpected shared project change")
     return before
+
+
+def running_contract():
+    """Compare live Compose hashes without exporting container environments."""
+    def run(*args):
+        result = subprocess.run(["docker", *args], cwd=DIRECTORY, capture_output=True,
+                                text=True, timeout=60, check=False)
+        if result.returncode:
+            raise RuntimeError("Shared Compose inventory failed")
+        return result.stdout.strip()
+
+    ids = run("ps", "-aq", "--no-trunc", "--filter",
+              "label=com.docker.compose.project=" + PROJECT).splitlines()
+    if len(ids) != len(SERVICES) or any(not re.fullmatch("[a-f0-9]{64}", i) for i in ids):
+        raise RuntimeError("Unexpected shared container count")
+    template = ('{{.Id}} {{.State.Status}} {{.State.StartedAt}} {{.RestartCount}} '
+                '{{index .Config.Labels "com.docker.compose.service"}} '
+                '{{index .Config.Labels "com.docker.compose.config-hash"}} '
+                '{{index .Config.Labels "com.docker.compose.project.config_files"}}')
+    inventory = {}
+    base = str(DIRECTORY / "preview.compose.yaml")
+    combined = base + "," + str(DIRECTORY / "api-update.compose.json")
+    for line in run("inspect", "--type", "container", "--format", template, *ids).splitlines():
+        cid, state, started, restarts, name, digest, files = line.split()
+        if (name not in SERVICES or name in inventory or state != "running"
+                or files not in (base, combined) or not re.fullmatch("[a-f0-9]{64}", digest)):
+            raise RuntimeError("Unexpected shared service or source")
+        output = run("compose", "--project-name", PROJECT, "-f", "preview.compose.yaml",
+                     "-f", "api-update.compose.json", "config", "--hash", name).split()
+        if output != [name, digest]:
+            raise RuntimeError("Shared Compose configuration drift")
+        inventory[name] = (cid, started, restarts, digest, files)
+    if set(inventory) != SERVICES or {row[0] for row in inventory.values()} != set(ids):
+        raise RuntimeError("Incomplete shared Compose inventory")
+    return inventory
 
 
 def prepare_shared(request, db):

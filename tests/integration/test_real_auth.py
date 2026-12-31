@@ -463,6 +463,10 @@ finally:
         self.assertFalse(run("docker", "ps", "-aq", "--filter", "label=com.docker.compose.project=" + project))
         try:
             run(*common, "up", "-d", "--no-build", "--pull", "never", "--wait", "--wait-timeout", "90")
+            from agent import auth_shared
+            from unittest.mock import patch
+            with patch.multiple(auth_shared, DIRECTORY=root, PROJECT=project):
+                self.assertEqual(set(auth_shared.running_contract()), SERVICES)
             before = {name: snapshot(name) for name in siblings}
             initial, state = snapshot(SERVICE)
             self.assertEqual(state.split()[0], old)

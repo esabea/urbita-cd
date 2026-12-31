@@ -65,11 +65,12 @@ def _prepare_images(request, state_db, *, shared=False):
                 raise RuntimeError("Auth preparation already recorded")
             db.execute("INSERT INTO auth_production_staging VALUES (?, ?, ?)", (*identity, json.dumps({"status":"started", "candidate_image":image})))
         if shared:
-            from agent.auth_shared import DIRECTORY as directory, PROJECT as project, validate_overlay, render
+            from agent.auth_shared import DIRECTORY as directory, PROJECT as project, validate_overlay, render, running_contract
+            inventory = running_contract()
             original = render()
             def snapshot():
                 plan = validate_overlay(image)
-                if render() != original:
+                if render() != original or running_contract() != inventory:
                     raise RuntimeError("Shared Compose changed during preparation")
                 return plan
         else:

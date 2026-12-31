@@ -62,6 +62,7 @@ class SharedTests(unittest.TestCase):
         prepare.assert_not_called()
 
     @patch("agent.operation_lock.vps_operation_lock")
+    @patch("agent.auth_shared.running_contract", return_value={})
     @patch("agent.auth_shared.render")
     @patch("agent.auth_shared.validate_overlay")
     @patch("agent.registry.verify_available")
@@ -69,7 +70,7 @@ class SharedTests(unittest.TestCase):
     @patch("agent.auth_production_probe.baseline")
     @patch("agent.auth_production_probe.candidate_schema_contract")
     @patch("agent.auth_crypto_probe.compare_crypto")
-    def test_shared_preparation(self, crypto, schema, baseline, stage, verify, overlay, render, lock):
+    def test_shared_preparation(self, crypto, schema, baseline, stage, verify, overlay, render, inventory, lock):
         from agent.auth_crypto_probe import evidence
         from pathlib import Path
         import tempfile
@@ -136,3 +137,24 @@ class SharedTests(unittest.TestCase):
         prepare.assert_called_once_with(req, "db")
         register.assert_not_called()
         self.assertIn("No deployment", finish.call_args.args[-1])
+
+    @patch("agent.auth_shared.subprocess.run")
+    def test_running_contract(self, run):
+        ids = [letter*64 for letter in "abc"]
+        names = sorted(shared.SERVICES)
+        base = str(shared.DIRECTORY / "preview.compose.yaml")
+        rows = [f"{cid} running start 0 {name} {cid} {base}" for cid, name in zip(ids, names)]
+        rows[0] += "," + str(shared.DIRECTORY / "api-update.compose.json")
+        hashes = [f"{name} {cid}" for cid, name in zip(ids, names)]
+        def inputs(records, values):
+            run.side_effect = [subprocess.CompletedProcess([], 0, text, "") for text in
+                               ["\n".join(ids), "\n".join(records), *values]]
+        inputs(rows, hashes)
+        self.assertEqual(set(shared.running_contract()), shared.SERVICES)
+        for records, values in ((rows, ["wrong"]), (rows[:-1], hashes),
+                                (rows[:2]+[rows[1]], hashes),
+                                ([rows[0]+".other"]+rows[1:], hashes),
+                                ([rows[0].replace("running","exited")]+rows[1:], hashes)):
+            inputs(records, values)
+            with self.assertRaises(RuntimeError):
+                shared.running_contract()
