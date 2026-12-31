@@ -84,7 +84,7 @@ def revalidate(path, request, approval):
 def dispatch(path, directory, request):
     service = request["service"]
     flag = {"urbita-auth":"CD_AUTH_ACTIVATE_ENABLED", "urbita-finance":"CD_FINANCE_ACTIVATE_ENABLED"}[service]
-    from agent.finance_host import check_host, permitted
+    from agent.finance_host import permitted
     if (service not in VALIDATED_SERVICES or os.getenv(flag) != "1"
             or (service == "urbita-finance" and not permitted())):
         raise RuntimeError("Production activation disabled")
@@ -92,14 +92,22 @@ def dispatch(path, directory, request):
     if service == "urbita-auth":
         from agent.auth_release import execute
         return execute(request, path, approval=approval)
+    from agent.operation_lock import vps_operation_lock
+    with vps_operation_lock():
+        return _dispatch_finance(path, directory, request, approval)
+
+
+def _dispatch_finance(path, directory, request, approval):
+    from agent.finance_host import check_host
     from agent.database_targets import FINANCE
     from agent.orchestrator import execute
 
     check_host(path, directory, request, approval)
 
     def recheck(details):
-        revalidate(path, request, approval)
         check_host(path, directory, request, approval)
+        parse(json.dumps(request))
+        revalidate(path, request, approval)
         if (details["previous_image"] != approval["previous"]
                 or details["previous_image_id"] != approval["old_id"]
                 or details["candidate_image_id"] != approval["new_id"]

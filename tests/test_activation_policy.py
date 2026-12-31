@@ -73,7 +73,10 @@ class ApprovalTests(unittest.TestCase):
     @patch("agent.orchestrator.execute")
     def test_finance_rechecks(self, execute, host, permitted):
         request = self.setup_pair()
-        policy.dispatch(self.db, self.db.parent, request)
+        with patch("agent.operation_lock.vps_operation_lock") as lock:
+            policy.dispatch(self.db, self.db.parent, request)
+            lock.return_value.__enter__.assert_called_once()
+            lock.return_value.__exit__.assert_called_once()
         check = execute.call_args.kwargs["before_activate"]
         details = dict(previous_image=request["image"][:-64]+"a"*64, previous_image_id="sha256:"+"c"*64,
                        candidate_image_id="sha256:"+"d"*64, revision=["rev"])
@@ -81,6 +84,22 @@ class ApprovalTests(unittest.TestCase):
         self.assertEqual(host.call_count, 2)
         with self.assertRaises(RuntimeError):
             check(dict(details, revision=["changed"]))
+        request["expires_at"] = (datetime.now(timezone.utc)-timedelta(seconds=1)).isoformat()
+        with self.assertRaisesRegex(ValueError, "Expired"):
+            check(details)
+
+    @patch("agent.finance_host.permitted", return_value=True)
+    @patch.object(policy, "VALIDATED_SERVICES", {"urbita-finance"})
+    @patch.dict(os.environ, CD_FINANCE_ACTIVATE_ENABLED="1")
+    @patch("agent.orchestrator.execute")
+    def test_busy_vps_consumes_approval_without_execution(self, execute, permitted):
+        request = self.setup_pair()
+        with patch("agent.operation_lock.vps_operation_lock", side_effect=BlockingIOError):
+            with self.assertRaises(BlockingIOError):
+                policy.dispatch(self.db, self.db.parent, request)
+        execute.assert_not_called()
+        with self.assertRaises(RuntimeError):
+            policy.reserve(self.db, request)
 
     def test_signed_manual_request(self):
         import io
