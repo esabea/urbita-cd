@@ -17,6 +17,10 @@ def main():
     if request["mode"] in ("activate", "rollback", "reconcile"):
         request.update(version=2, prepare_run_id=int(os.environ["CD_PREPARE_RUN"]),
                        prepare_attempt=int(os.environ["CD_PREPARE_ATTEMPT"]))
+    if request["mode"] == "activate" and os.environ.get("CD_APPROVED_IMAGE") != request["image"]:
+        raise ValueError("Type the exact prepared image reference")
+    if request["mode"] == "activate":
+        request["confirmation"] = os.environ["CD_CONFIRMATION"]
     body = json.dumps(request, separators=(",", ":"), sort_keys=True)
     parse(body)
     signature = hmac.new(key, body.encode(), hashlib.sha256).hexdigest()

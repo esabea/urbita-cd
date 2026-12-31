@@ -17,8 +17,8 @@ class ReleaseTests(unittest.TestCase):
         self.db.execute("CREATE TABLE auth_production_staging(run_id,attempt,payload)")
         a, b = ("sha256:" + i*64 for i in "ab")
         prefix = "ghcr.io/esabea/urbita-auth@"
-        self.data = dict(status="images_staged", activation_enabled=True,
-                         compatibility_validated=True, synthetic_crypto=evidence(a,b),
+        self.data = dict(status="images_staged", activation_enabled=False,
+                         compatibility_validated=False, synthetic_crypto=evidence(a,b),
                          staged=dict(previous_image_id=a, candidate_image_id=b),
                          prepared_at=int(time.time()),
                          isolated_compatibility=dict(schema_readable=True, identity_fingerprint="e"*64),
@@ -29,13 +29,16 @@ class ReleaseTests(unittest.TestCase):
                          production_baseline=dict(container_id="old", image_id=a, compatibility=dict(
                              schema_readable=True, identity_fingerprint="f"*64)))
         self.db.execute("INSERT INTO auth_production_staging VALUES (1,1,?)", (json.dumps(self.data),))
-        self.request = dict(version=2, service="urbita-auth", mode="activate", image=prefix+b,
+        self.request = dict(confirmation="f"*32, version=2, service="urbita-auth", mode="activate", image=prefix+b,
                             run_id=2, attempt=1, prepare_run_id=1, prepare_attempt=1,
                             expires_at=(datetime.now(timezone.utc)+timedelta(minutes=10)).isoformat())
 
     def test_protocol(self):
         for mode in ("activate", "rollback", "reconcile"):
-            self.assertEqual(parse(json.dumps(dict(self.request, mode=mode)))["mode"], mode)
+            request = dict(self.request, mode=mode)
+            if mode != "activate":
+                request.pop("confirmation")
+            self.assertEqual(parse(json.dumps(request))["mode"], mode)
         for changes in (dict(version=1), dict(prepare_attempt=True), dict(prepare_run_id=0),
                         dict(service="urbita-finance"), dict(mode="prepare")):
             with self.assertRaises(ValueError):
@@ -63,10 +66,11 @@ class ReleaseTests(unittest.TestCase):
     @patch("agent.auth_release.time.sleep")
     def test_release(self, sleep, replace, observe, verify):
         observe.side_effect = [dict(container_id=i) for i in ("old","new","new","new","new","back","back")]
-        self.assertIn("active", _execute(self.db, self.request))
+        self.assertIn("active", _execute(self.db, self.request, approval={"run":1}))
         self.assertIn("active", _execute(self.db, dict(self.request, mode="reconcile", run_id=3)))
         old = self.data["deployment"]["previous_image"]
         rollback = dict(self.request, mode="rollback", run_id=4, image=old)
+        rollback.pop("confirmation")
         self.assertIn("rolled_back", _execute(self.db, rollback))
         with self.assertRaises(RuntimeError):
             _execute(self.db, dict(rollback, run_id=5))
@@ -78,7 +82,7 @@ class ReleaseTests(unittest.TestCase):
     @patch("agent.auth_release._replace", side_effect=KeyboardInterrupt)
     def test_crash_never_replayed(self, replace, observe, verify):
         with self.assertRaises(KeyboardInterrupt):
-            _execute(self.db, self.request)
+            _execute(self.db, self.request, approval={"run":1})
         with self.assertRaises(RuntimeError):
             _execute(self.db, dict(self.request, run_id=3))
         self.assertIn("blocked", _execute(self.db, dict(self.request, run_id=4, mode="reconcile")))

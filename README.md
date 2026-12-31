@@ -100,3 +100,30 @@ Activation remains disabled pending production compatibility validation.
 
 See [Auth operations](deploy/auth-operations.md) for the manual request protocol,
 local reproduction, interruption handling and host prerequisites.
+
+## Manual ACTIVATE authorization for Finance and Auth
+
+Production activation is disabled for both services. The workflow publishes a
+request only. A successful workflow run does not mean the service was deployed.
+
+1. Dispatch prepare for an immutable production build. Wait for the agent result
+   to be delivered. A successful eligible preparation supplies an image reference
+   and a public confirmation code. The code is a correlation value, not a secret.
+2. Within 30 minutes start a new manual deploy.yml run on main. Select activate,
+   the same service and build tag. Supply the CD PREPARE run ID and attempt,
+   exact full image reference and confirmation code. A rerun is rejected.
+3. Review the protected production environment and signed request. The worker
+   requires a successful matching manual workflow and a local validated service
+   plus the service-specific enable flag. The validated service list is empty.
+4. The worker reserves each preparation once in SQLite. A newer completed
+   PREPARE invalidates earlier approvals for that service. After interruption
+   inspect the journal before preparing again. Never edit approval records.
+
+Finance requires equal Alembic revisions, verified backup and isolated restore.
+It repeats preparation and verifies the approved image pair and revision under
+the orchestrator lock. Its journal is CD_STATE_DB with .finance appended.
+Auth retains the independent production gate, existing locks, isolated evidence,
+schema, key identity and rollback pin checks. Its PREPARE flags remain false.
+The activation authorization is separate from those persisted staging facts.
+Configure required reviewers and prevent self-review in GitHub before rollout.
+Live environment protection and host privileges have not been verified here.

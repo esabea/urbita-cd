@@ -21,7 +21,7 @@ def retain(directory, keep=10):
     for path in files[keep:]:
         path.unlink()
 
-def prepare(directory, request):
+def prepare(directory, request, *, state_db=None):
     image = request["image"]
     LOG.info("Prepare phase: registry")
     verify_available(image)
@@ -47,7 +47,7 @@ def prepare(directory, request):
         raise RuntimeError("Deployment changed during preparation")
     LOG.info("Prepare phase: retention")
     retain(target)
-    return ("Prepare passed. No deployment performed.\n"
+    result = ("Prepare passed. No deployment performed.\n"
             + "Current: " + deployment["previous_image"] + "\n"
             + "Candidate: " + image + "\n"
             + "Rollback tag: " + staged["rollback_tag"] + "\n"
@@ -55,3 +55,11 @@ def prepare(directory, request):
             + "Migration required or inconsistent: " + str(not current == previous == candidate) + "\n"
             + f"Backup target: {FINANCE.database}.{FINANCE.schema}\n"
             + "Backup archive checked; isolated restore passed. SHA256: " + archive["sha256"])
+    if state_db is not None:
+        from agent.activation_policy import register
+        from agent.migrations import require_no_migration
+        revision = None
+        if current == previous == candidate:
+            revision = require_no_migration(current, candidate)
+        register(state_db, request, result, deployment, staged, revision)
+    return result

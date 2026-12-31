@@ -13,20 +13,29 @@ on:
         required: true
         type: string
       mode:
-        description: Manual operation (Auth mutations locked)
+        description: Manual operation (production activation locked)
         type: choice
         options:
           - dry-run
           - prepare
           - reconcile
+          - activate
         default: dry-run
         required: true
+      confirmation:
+        description: Confirmation code from the completed PREPARE result for ACTIVATE
+        required: false
+        type: string
+      approved_image:
+        description: Exact prepared image including repository and sha256 digest for ACTIVATE
+        type: string
+        required: false
       prepare_run:
-        description: Auth PREPARE run ID for reconciliation
+        description: PREPARE run ID for activation or reconciliation
         type: string
         required: false
       prepare_attempt:
-        description: Auth PREPARE attempt for reconciliation
+        description: PREPARE attempt for activation or reconciliation
         type: string
         required: false
 permissions:
@@ -60,6 +69,8 @@ jobs:
           CD_SERVICE: ${{ inputs.service }}
           CD_PREPARE_RUN: ${{ inputs.prepare_run }}
           CD_PREPARE_ATTEMPT: ${{ inputs.prepare_attempt }}
+          CD_CONFIRMATION: ${{ inputs.confirmation }}
+          CD_APPROVED_IMAGE: ${{ inputs.approved_image }}
           CD_MODE: ${{ inputs.mode }}
           IMAGE: ${{ needs.validate.outputs.image }}
         run: |

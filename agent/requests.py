@@ -17,7 +17,11 @@ def parse(body, now=None):
     allowed = {"urbita-finance": ("dry-run", "prepare"), "urbita-auth": ("dry-run", "prepare")}
     if data["version"] == 2:
         fields.update(("prepare_run_id", "prepare_attempt"))
-        allowed = {"urbita-auth": ("activate", "rollback", "reconcile")}
+        allowed = {"urbita-finance": ("activate",), "urbita-auth": ("activate", "rollback", "reconcile")}
+    if data.get("mode") == "activate":
+        fields.add("confirmation")
+        if not isinstance(data.get("confirmation"), str) or not re.fullmatch("[a-f0-9]{32}", data["confirmation"]):
+            raise ValueError("PREPARE confirmation required")
     if set(data) != fields or data["version"] not in (1, 2):
         raise ValueError("Invalid request fields")
     service = data["service"]

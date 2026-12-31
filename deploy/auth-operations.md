@@ -50,7 +50,7 @@ Do not prune pins, restore PostgreSQL, migrate identity tables or rotate keys.
 - ACTIVATE would require the candidate digest. ROLLBACK would require the previous
   digest and the current successful activation. Both use only the auth service,
   no build, no pull and no dependencies. The hard gate remains closed even if
-  environment flags are set. Neither mode is offered in the workflow.
+  environment flags are set. ACTIVATE is visible for request validation. ROLLBACK is not offered.
 - Retiring the shared SSH job also stops automatic staging deployments.
   Arrange a staging replacement before adopting that branch if required.
 

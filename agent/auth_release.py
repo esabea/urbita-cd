@@ -96,7 +96,7 @@ def _save(db, key, phase, cid=None):
                    (*key, phase, cid, int(time.time())))
 
 
-def _execute(db, request):
+def _execute(db, request, *, approval=None):
     key = tuple(request[k] for k in ("prepare_run_id", "prepare_attempt", "run_id", "attempt"))
     mode = request["mode"]
     with db:
@@ -150,8 +150,8 @@ def _execute(db, request):
     if json.dumps(record["synthetic_crypto"], sort_keys=True) != json.dumps(expected, sort_keys=True):
         raise ValueError("Missing crypto evidence")
     if mode == "activate":
-        if (record.get("activation_enabled") is not True or
-                record.get("compatibility_validated") is not True or
+        if (not approval or record.get("activation_enabled") is not False or
+                record.get("compatibility_validated") is not False or
                 db.execute("SELECT 1 FROM auth_release_events WHERE prep=? AND prep_attempt=?", key[:2]).fetchone()):
             raise RuntimeError("Fresh validated preparation required")
         _activation_checks(record, int(time.time()))
@@ -182,7 +182,7 @@ def _execute(db, request):
     return "Auth status: " + phase
 
 
-def execute(request, state_db):
+def execute(request, state_db, *, approval=None):
     from agent.operation_lock import deployment_lock, existing_auth_lock
     if parse(json.dumps(request))["service"] != "urbita-auth" or request["version"] != 2:
         raise ValueError("Auth release request required")
@@ -190,4 +190,16 @@ def execute(request, state_db):
             existing_auth_lock(DIRECTORY.parent / ".image-cleanup.lock"), \
             deployment_lock(Path(str(state_db) + ".auth-prepare.lock")), \
             closing(sqlite3.connect(state_db)) as db:
-        return _execute(db, request)
+        if request["mode"] == "activate":
+            from agent.activation_policy import revalidate
+            revalidate(state_db, request, approval)
+            if not approval or approval["service"] != "urbita-auth" or approval["image"] != request["image"]:
+                raise RuntimeError("Common activation approval required")
+            row = db.execute("SELECT payload FROM auth_production_staging WHERE run_id=? AND attempt=?",
+                             (request["prepare_run_id"], request["prepare_attempt"])).fetchone()
+            record = json.loads(row[0])
+            if (record["deployment"]["previous_image"] != approval["previous"]
+                    or record["staged"]["previous_image_id"] != approval["old_id"]
+                    or record["staged"]["candidate_image_id"] != approval["new_id"]):
+                raise RuntimeError("Auth approval mismatch")
+        return _execute(db, request, approval=approval)
