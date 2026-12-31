@@ -1,4 +1,4 @@
-"""Read-only preflight for the existing shared Compose project."""
+"""Shared Compose validation and gated image staging without activation."""
 import json
 from pathlib import Path
 import subprocess
@@ -37,6 +37,12 @@ def dry_run(request):
     if request.get("mode") != "dry-run" or request.get("service") != "urbita-auth":
         raise ValueError("Only Auth dry-run is permitted")
     image = request["image"]
+    before = validate_overlay(image)
+    return ("Auth dry-run passed for urbita-internal/auth-internal. No deployment performed.\n"
+            "Current: " + before["previous_image"] + "\nCandidate: " + image)
+
+
+def validate_overlay(image):
     before = plan_auth(DIRECTORY, image, project=PROJECT)
     expected = render()
     auth = expected["services"][SERVICE]
@@ -45,5 +51,11 @@ def dry_run(request):
     auth["image"] = image
     if render(image) != expected or plan_auth(DIRECTORY, image, project=PROJECT) != before:
         raise RuntimeError("Unexpected shared project change")
-    return ("Auth dry-run passed for urbita-internal/auth-internal. No deployment performed.\n"
-            "Current: " + before["previous_image"] + "\nCandidate: " + image)
+    return before
+
+
+def prepare_shared(request, db):
+    from agent.auth_local_executor import _prepare_images
+    from agent.operation_lock import vps_operation_lock
+    with vps_operation_lock():
+        return _prepare_images(request, db, shared=True)

@@ -6,7 +6,11 @@ from agent.auth_planning import plan_auth
 
 
 def baseline(directory, project, candidate):
-    if str(directory) != "/opt/urbita-auth/production" or project != "urbita-auth-production":
+    if (str(directory), project) == ("/opt/apps/urbita", "urbita-internal"):
+        service = "auth-internal"
+    elif (str(directory), project) == ("/opt/urbita-auth/production", "urbita-auth-production"):
+        service = "auth"
+    else:
         raise ValueError("Unexpected production target")
 
     def run(*args):
@@ -19,7 +23,7 @@ def baseline(directory, project, candidate):
     def container():
         cid = run("ps", "--no-trunc", "-q", "--filter",
                   "label=com.docker.compose.project=" + project,
-                  "--filter", "label=com.docker.compose.service=auth")
+                  "--filter", "label=com.docker.compose.service=" + service)
         if not re.fullmatch(r"[a-f0-9]{64}", cid):
             raise RuntimeError("Expected one production Auth container")
         return cid

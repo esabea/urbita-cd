@@ -42,7 +42,17 @@ Finance dry-run and explicitly enabled Finance prepare are admitted.
 CD_AUTH_DRY_RUN_ENABLED=1 permits a read-only comparison of the shared
 Compose model. The candidate must change only the auth-internal image.
 Auth currently shares urbita-internal with API and photo-worker on this host.
-Do not use the standalone Auth project definition or enable mutations.
+Shared Auth PREPARE is disabled by default. Before setting
+CD_AUTH_SHARED_PREPARE_ENABLED=1, verify /var/lib/vps-operations/operation.lock is the
+shared deployment lock. The executor requires the existing root:root 0700
+directory and root:root 0644 single-link regular file. It takes an exclusive
+nonblocking flock without creating or changing any file. The separate
+standalone Auth locks are unchanged. Never run independent deployment or
+image cleanup tools that do not coordinate with the VPS lock during PREPARE.
+The executor compares the shared Compose model throughout staging, checks
+the running Auth baseline and compares offline schema contracts and synthetic
+tokens. No activation approval is issued. Review interrupted staging manually.
+The standalone Auth definition must never be applied to this project.
 No write access to the Finance Compose directory is granted by this rollout.
 
 ## Finance activation preflight

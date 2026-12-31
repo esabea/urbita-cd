@@ -69,7 +69,12 @@ def process_issue(issue, request, directory, db, *, shared_auth=False):
             return
         if request["service"] == "urbita-auth":
             if shared_auth:
-                from agent.auth_shared import dry_run as shared_dry_run
+                from agent.auth_shared import dry_run as shared_dry_run, prepare_shared
+                if request["mode"] == "prepare" and os.getenv("CD_AUTH_SHARED_PREPARE_ENABLED") == "1":
+                    prepare_shared(request, db)
+                    finish(db, request, "Shared Auth images staged. Synthetic checks passed. "
+                           "Production compatibility pending. No deployment performed.")
+                    return
                 if request["mode"] != "dry-run" or os.getenv("CD_AUTH_DRY_RUN_ENABLED") != "1":
                     raise ValueError("Shared Auth mutation disabled")
                 finish(db, request, shared_dry_run(request))

@@ -34,6 +34,11 @@ def read_number(client, uid):
     return int(data)
 
 
+def shared_allowed(mode):
+    return ((mode == "dry-run" and os.getenv("CD_AUTH_DRY_RUN_ENABLED") == "1")
+            or (mode == "prepare" and os.getenv("CD_AUTH_SHARED_PREPARE_ENABLED") == "1"))
+
+
 def handle(number, token, key, floor):
     if number <= floor:
         raise ValueError("Pre-cutover issue")
@@ -48,8 +53,7 @@ def handle(number, token, key, floor):
         allowed = request["mode"] in ("dry-run", "prepare") or (
             request["mode"] == "activate" and permitted())
         allowed = (request["service"] == "urbita-finance" and allowed) or (
-            request["service"] == "urbita-auth" and request["mode"] == "dry-run"
-            and os.getenv("CD_AUTH_DRY_RUN_ENABLED") == "1")
+            request["service"] == "urbita-auth" and shared_allowed(request["mode"]))
         if not allowed:
             from agent.requests import claim_with_issue, finish
             if claim_with_issue(DB, request, number):
