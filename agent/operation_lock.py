@@ -33,3 +33,32 @@ def existing_auth_lock(path):
         yield
     finally:
         os.close(fd)
+
+
+@contextlib.contextmanager
+def vps_operation_lock():
+    """Use the installed VPS operations inode. Never create or chmod it."""
+    from pathlib import Path
+    directory = Path("/var/lib/vps-operations")
+    folder = os.open(directory, os.O_DIRECTORY | os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        parent = os.fstat(folder)
+        if (parent.st_uid, parent.st_gid, stat.S_IMODE(parent.st_mode)) != (0, 0, 0o700):
+            raise RuntimeError("Unsafe VPS operations directory")
+        fd = os.open("operation.lock", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=folder)
+        try:
+            def validate():
+                info = os.fstat(fd)
+                if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                        or (info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)) != (0, 0, 0o644)
+                        or not os.path.samestat(parent, directory.lstat())
+                        or not os.path.samestat(info, (directory / "operation.lock").lstat())):
+                    raise RuntimeError("Unsafe VPS operations lock")
+            validate()
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            validate()
+            yield
+        finally:
+            os.close(fd)
+    finally:
+        os.close(folder)

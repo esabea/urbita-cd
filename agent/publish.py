@@ -17,6 +17,8 @@ def main():
     if request["mode"] in ("activate", "rollback", "reconcile"):
         request.update(version=2, prepare_run_id=int(os.environ["CD_PREPARE_RUN"]),
                        prepare_attempt=int(os.environ["CD_PREPARE_ATTEMPT"]))
+    if request["mode"] == "rollback":
+        request.update(version=3, rollback_image=os.environ["CD_APPROVED_IMAGE"])
     if request["mode"] == "activate" and os.environ.get("CD_APPROVED_IMAGE") != request["image"]:
         raise ValueError("Type the exact prepared image reference")
     if request["mode"] == "activate":

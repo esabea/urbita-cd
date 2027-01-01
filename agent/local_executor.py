@@ -27,8 +27,11 @@ def inspect_compose(directory=DIRECTORY, *, candidate_override=None):
     selected = candidate_override if candidate_override is not None else override
     if selected.exists():
         args += ["-f", str(selected)]
+    clean = {"PATH": "/usr/bin:/bin", "HOME": pwd.getpwuid(os.geteuid()).pw_dir}
+    if os.getenv("DOCKER_CONFIG") == "/etc/urbita-cd/docker":
+        clean["DOCKER_CONFIG"] = "/etc/urbita-cd/docker"
     result = subprocess.run(args + ["config", "--format", "json"], cwd=directory,
-                            env={"PATH": "/usr/bin:/bin", "HOME": pwd.getpwuid(os.geteuid()).pw_dir},
+                            env=clean,
                             capture_output=True, text=True, timeout=60, check=False)
     if result.returncode:
         raise RuntimeError("Finance Compose validation failed")

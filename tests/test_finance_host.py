@@ -10,10 +10,10 @@ from agent import finance_host as host
 class FinanceHostTests(unittest.TestCase):
     def setUp(self):
         self.old, self.new = ["ghcr.io/esabea/urbita-finance@sha256:"+c*64 for c in "ab"]
-        self.request = dict(service="urbita-finance", mode="activate", image=self.new)
-        self.approval = dict(previous=self.old, image=self.new)
+        self.request = dict(service="urbita-finance", mode="activate", image=self.new, prepare_run_id=10, prepare_attempt=1)
+        self.approval = dict(previous=self.old, image=self.new, run=10, attempt=1)
         self.enterContext(patch.dict(os.environ, CD_FINANCE_ACTIVATE_ENABLED="1",
-                                    CD_PREPARE_ENABLED="1", CD_FINANCE_VERIFIED_PREVIOUS=self.old,
+                                    CD_PREPARE_ENABLED="1", CD_FINANCE_PREPARE_ID="10-1", CD_FINANCE_VERIFIED_PREVIOUS=self.old,
                                     CD_FINANCE_VERIFIED_CANDIDATE=self.new))
         self.enterContext(patch("os.geteuid", return_value=0))
 
@@ -29,6 +29,14 @@ class FinanceHostTests(unittest.TestCase):
             self.check()
         self.request["image"] = self.old
         with self.assertRaises(RuntimeError):
+            self.check()
+
+    def test_exact_prepare_only(self):
+        for other in ("", "10-2", "11-1"):
+            with patch.dict(os.environ, CD_FINANCE_PREPARE_ID=other), self.assertRaisesRegex(RuntimeError, "PREPARE"):
+                self.check()
+        self.approval["attempt"] = 2
+        with self.assertRaisesRegex(RuntimeError, "PREPARE"):
             self.check()
 
     def test_untrusted_files(self):

@@ -1,23 +1,26 @@
 # Urbita CD
 
-Production-only pull-based deployment agent for Contabo. Pilot: Finance. No SSH from Actions. Dry-run only.
+The restricted executor deploys Finance and shared Auth on Contabo.
+GitHub Actions publishes signed requests without SSH. Production changes
+require explicit host approval. Use the [executor runbook](deploy/restricted-executor.md)
+and [shared Auth recovery instructions](deploy/auth-operations.md).
 
 ## Flow
 
-validate.yml checks immutable Finance release metadata from successful main CI. deploy.yml publishes a signed issue after validation. The agent polls GitHub every 30 seconds, verifies HMAC and successful manual main workflow provenance, checks expiry and claims each run/attempt in SQLite before local Compose inspection. It posts a result comment. No automatic replay.
+The manual workflow validates an immutable production CI tag. The dispatcher
+polls GitHub Issues and forwards issue numbers. The privileged executor
+independently checks the signature, workflow provenance and expiry, claims
+each request once in SQLite, and reports the result on its issue. Never
+infer deployment success from publication alone or replay interrupted work.
 
-## Installation (not yet validated on Contabo)
+## Installation
 
-Confirm the actual Compose directory and project name first. Use the [restricted executor cutover checklist](deploy/restricted-executor.md).
-The new units replace the legacy agent.env installation. Finance dry-run, opt-in Finance PREPARE and opt-in shared Auth dry-run
-are supported. Production mutation remains disabled.
+Follow the cutover checklist before starting the socket and dispatcher.
+Check the installed executor revision before using new operations. Shipping
+a workflow does not update the VPS, and installing an executor does not
+publish a workflow.
 
-
-After explicit review, systemctl enable --now urbita-cd.service. Inspect journalctl -u urbita-cd.service. Do not start before configuration is verified.
-
-## Pending
-
-Durable result delivery, issue closure, recovery of interrupted claims, GHCR verification, importer functional health, migration safety, rollback, metrics, Telegram and integration tests. No real deployment is enabled. Existing Finance CI still has its legacy SSH preparation step.
+## Isolated tests
 
 ### Auth compatibility integration test (local Docker)
 
@@ -58,19 +61,19 @@ Initial local validation: 103 unit tests passed; the opt-in integration test wit
 
 ### Auth ACTIVATE (isolated fixture only)
 
-Set `CD_REAL_AUTH_ACTIVATE=1` and `CD_REAL_AUTH_SESSIONS=1` in addition to the real Auth PREPARE test flags to exercise candidate HTTP readiness, schema and signing compatibility, stable container identity, isolated replacement, and mobile/web session renewal across official images. The fixture uses synthetic sessions and does not contact Firebase. Replacement requires an explicitly labelled previous container on the exact internal network. The candidate is removed after observation; the previous fixture remains stopped. This is not a production Compose deployment. Failure recovery, durable activation records, reconciliation and queue integration remain disabled pending later blocks. No shared identity schema is restored.
+Set `CD_REAL_AUTH_ACTIVATE=1` and `CD_REAL_AUTH_SESSIONS=1` in addition to the real Auth PREPARE test flags to exercise candidate HTTP readiness, schema and signing compatibility, stable container identity, isolated replacement, and mobile/web session renewal across official images. The fixture uses synthetic sessions and does not contact Firebase. Replacement requires an explicitly labelled previous container on the exact internal network. The candidate is removed after observation; the previous fixture remains stopped. This is not a production Compose deployment. See the shared release runbook for production controls. No shared identity schema is restored.
 
 ### Auth ROLLBACK (isolated fixture only)
 
 Set `CD_REAL_AUTH_ROLLBACK=1` together with the PREPARE, ACTIVATE and SESSIONS integration flags. The rollback validates the approved previous image, local rollback tag, container identity and isolated network before restarting the retained fixture. HTTP readiness and the read-only database/JWKS compatibility probe must pass. Activation failures after stopping the previous fixture trigger recovery; the original activation error remains a failure even if recovery succeeds. Recovery failure is reported separately. Real-image tests inject a compatibility failure and verify recovery, and rotate mobile and web refresh tokens across candidate activation and rollback. No database restoration or shared identity migration is performed.
 
-This is not production Compose rollback. Recovery requires the retained container; deletion, interrupted operations, ambiguous Docker command outcomes, durable recovery state and queue reconciliation are not covered by this block. Production execution remains disabled.
+This is not production Compose rollback. Recovery requires the retained container; deletion, interrupted operations, ambiguous Docker command outcomes, durable recovery state and queue reconciliation are not covered by this block. This test does not grant production permissions.
 
 ### Auth isolated operation journal and reconciliation (block 6)
 
 `agent.auth_execution.execute_fixture` uses a POSIX exclusive journal lock and a durable SQLite operation claim. Phases are persisted before stop, start, observation and cleanup. Duplicate claims and unresolved operations for the same previous container are rejected. `agent.auth_reconcile.reconcile_fixture` uses the same lock, verifies the isolated network and candidate identity, removes only a uniquely labelled matching candidate, and validates rollback without restoring shared identity tables. Ambiguous or failed recovery is blocked for manual review. Finance retains its existing schema and service-specific reconciliation; lock and compare-and-set validation primitives are shared.
 
-Scope: disposable fixtures only. The queue and production activation remain disabled. The journal must be protected by the caller and all cooperating operations must use the same journal path. The real Docker/POSIX test exercises actual candidate cleanup and previous-container restart with a substituted rollback callback; full Auth HTTP, database, signing identity and session checks are covered separately by the real Auth integration test. Production Compose integration and queue authorization remain prerequisites for production enablement.
+Scope: disposable fixtures only. This fixture does not use the production queue. The journal must be protected by the caller and all cooperating operations must use the same journal path. The real Docker/POSIX test exercises actual candidate cleanup and previous-container restart with a substituted rollback callback; full Auth HTTP, database, signing identity and session checks are covered separately by the real Auth integration test.
 
 ### Auth integral fixture validation (block 7)
 
@@ -82,31 +85,20 @@ $env:PYTHONDONTWRITEBYTECODE='1'
 python -m unittest discover -s tests/integration -p test_real_auth.py -v
 ```
 
-The Linux runner uses a native temporary SQLite journal and POSIX lock, with the Docker CLI and local daemon socket. Docker socket access is privileged; run only on a trusted disposable test host. The suite validates direct journalled execution, rollback, injected observation failure, forced executor termination, concurrent reconciliation rejection and actual recovery. Separate real-image checks validate synthetic web/mobile session renewal. No production database, migrations or VPS access is involved. Production queue and Compose activation remain disabled. Local validation on 2026-12-31: full opt-in integration passed in 104.568 seconds, 128 regression tests passed, and the queried fixture resource filters returned no leftovers. Downloaded images remain cached.
+The Linux runner uses a native temporary SQLite journal and POSIX lock, with the Docker CLI and local daemon socket. Docker socket access is privileged; run only on a trusted disposable test host. The suite validates direct journalled execution, rollback, injected observation failure, forced executor termination, concurrent reconciliation rejection and actual recovery. Separate real-image checks validate synthetic web/mobile session renewal. No production database, migrations or VPS access is involved.  Local validation on 2026-12-31: full opt-in integration passed in 104.568 seconds, 128 regression tests passed, and the queried fixture resource filters returned no leftovers. Downloaded images remain cached.
 
-### Auth production request (preparation and reconciliation)
+## Shared Auth production requests
 
-Select urbita-auth in the manual deploy workflow and provide the production CI tag.
-Configure CD_AUTH_READ_TOKEN for release verification. Both CD_AUTH_DRY_RUN_ENABLED
-and CD_AUTH_PREPARE_ENABLED default to zero. Preparation does not start Auth,
-run migrations, or certify production compatibility.
-
-The worker must acquire /opt/urbita-auth/production/.deploy.lock and
-/opt/urbita-auth/.image-cleanup.lock in that order. Existing locks must satisfy
-the worker ownership and mode checks; do not replace lock files while any
-deployment process may hold them. The systemd filesystem restrictions and
-actual VPS ownership must be reviewed before enabling preparation. No automatic
-permission changes are made. Auth staging creates a stopped, networkless rollback container before pulling
-the candidate. Never start it. It protects against image prune -a while retained,
-but not container prune or system prune; exclude these containers from cleanup.
-Activation remains disabled pending production compatibility validation.
-
-See [Auth operations](deploy/auth-operations.md) for the manual request protocol,
-local reproduction, interruption handling and host prerequisites.
+Use the service urbita-auth. CD_AUTH_READ_TOKEN must have read access to
+the source repository. Enable CD_AUTH_DRY_RUN_ENABLED for inspection and
+CD_AUTH_SHARED_PREPARE_ENABLED for staging. The shared executor uses the
+existing VPS operations lock. Stopped rollback containers protect images
+from cleanup. Never start, remove or prune these pins during the release
+window. See [Auth operations](deploy/auth-operations.md).
 
 ## Manual ACTIVATE authorization for Finance and Auth
 
-Production activation is disabled for both services. The workflow publishes a
+Production activation is disabled by default. The workflow publishes a
 request only. A successful workflow run does not mean the service was deployed.
 
 1. Dispatch prepare for an immutable production build. Wait for the agent result
@@ -117,7 +109,7 @@ request only. A successful workflow run does not mean the service was deployed.
    exact full image reference and confirmation code. A rerun is rejected.
 3. Review the protected production environment and signed request. The worker
    requires a successful matching manual workflow and a local validated service
-   plus the service-specific enable flag. The validated service list is empty.
+   plus the service-specific enable flag. Shared Auth has its own gate.
 4. The worker reserves each preparation once in SQLite. A newer completed
    PREPARE invalidates earlier approvals for that service. After interruption
    inspect the journal before preparing again. Never edit approval records.
@@ -125,7 +117,7 @@ request only. A successful workflow run does not mean the service was deployed.
 Finance requires equal Alembic revisions, verified backup and isolated restore.
 It repeats preparation and verifies the approved image pair and revision under
 the orchestrator lock. Its journal is CD_STATE_DB with .finance appended.
-Auth retains the independent production gate, existing locks, isolated evidence,
+Auth retains the independent production gate, shared lock, isolated evidence,
 schema, key identity and rollback pin checks. Its PREPARE flags remain false.
 The activation authorization is separate from those persisted staging facts.
 Configure required reviewers and prevent self-review in GitHub before rollout.

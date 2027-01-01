@@ -34,10 +34,10 @@ def authorize(issue, token, key):
     if (run["path"] != ".github/workflows/deploy.yml" or run["head_branch"] != "main"
             or run["event"] != "workflow_dispatch" or run["conclusion"] != "success"):
         raise ValueError("Workflow not authorized or not complete")
-    if request["mode"] == "activate" and (
+    if request["mode"] in ("activate", "rollback", "reconcile") and (
             run.get("id") != request["run_id"] or run.get("run_attempt") != request["attempt"]
             or run.get("status") != "completed" or request["attempt"] != 1):
-        raise ValueError("Fresh completed manual activation required")
+        raise ValueError("Fresh completed manual operation required")
     if issue["user"]["login"] != "github-actions[bot]":
         raise ValueError("Unexpected issue author")
     return request
@@ -63,13 +63,32 @@ def process_issue(issue, request, directory, db, *, shared_auth=False):
     if not claim_with_issue(db, request, int(issue['number'])):
         return
     try:
+        if (shared_auth and request["service"] == "urbita-auth"
+                and request["mode"] in ("rollback", "reconcile")):
+            from agent.auth_shared_recovery import execute as recover_shared
+            finish(db, request, recover_shared(db, request))
+            return
         if request["mode"] == "activate":
+            if shared_auth and request["service"] == "urbita-auth":
+                from agent.auth_shared_release import execute as release_shared
+                finish(db, request, release_shared(db, request))
+                return
             from agent.activation_policy import dispatch
             finish(db, request, dispatch(db, directory, request))
             return
         if request["service"] == "urbita-auth":
             if shared_auth:
-                from agent.auth_shared import dry_run as shared_dry_run
+                from agent.auth_shared import dry_run as shared_dry_run, prepare_shared
+                if request["mode"] == "prepare" and os.getenv("CD_AUTH_SHARED_PREPARE_ENABLED") == "1":
+                    staged = prepare_shared(request, db)
+                    if os.getenv("CD_AUTH_SHARED_APPROVAL") == "1":
+                        from agent.activation_policy import register
+                        register(db, request, "Auth staged. Host authorization required.",
+                                 staged["deployment"], staged["staged"])
+                        return
+                    finish(db, request, "Shared Auth images staged. Synthetic checks passed. "
+                           "Production compatibility pending. No deployment performed.")
+                    return
                 if request["mode"] != "dry-run" or os.getenv("CD_AUTH_DRY_RUN_ENABLED") != "1":
                     raise ValueError("Shared Auth mutation disabled")
                 finish(db, request, shared_dry_run(request))

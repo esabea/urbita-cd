@@ -41,7 +41,7 @@ def dry_run(request):
             "Activation disabled; compatibility validation pending.")
 
 
-def _prepare_images(request, state_db):
+def _prepare_images(request, state_db, *, shared=False):
     """Stage immutable images only; never authorize activation."""
     from contextlib import closing
     import sqlite3
@@ -64,15 +64,28 @@ def _prepare_images(request, state_db):
             if db.execute("SELECT 1 FROM auth_production_staging WHERE run_id=? AND attempt=?", identity).fetchone():
                 raise RuntimeError("Auth preparation already recorded")
             db.execute("INSERT INTO auth_production_staging VALUES (?, ?, ?)", (*identity, json.dumps({"status":"started", "candidate_image":image})))
-        deployment = plan_auth(DIRECTORY, image, project=PROJECT)
-        inspect_compose(DIRECTORY, image)
-        observed = baseline(DIRECTORY, PROJECT, image)
+        if shared:
+            from agent.auth_shared import DIRECTORY as directory, PROJECT as project, validate_overlay, render, running_contract
+            inventory = running_contract()
+            original = render()
+            def snapshot():
+                plan = validate_overlay(image)
+                if render() != original or running_contract() != inventory:
+                    raise RuntimeError("Shared Compose changed during preparation")
+                return plan
+        else:
+            directory, project = DIRECTORY, PROJECT
+            def snapshot():
+                return plan_auth(directory, image, project=project)
+            inspect_compose(directory, image)
+        deployment = snapshot()
+        observed = baseline(directory, project, image)
         if observed["image_id"] != deployment["previous_image_id"]:
             raise RuntimeError("Auth baseline image mismatch")
         verify_available(image, service="urbita-auth")
         staged = stage(deployment["previous_image"], image, deployment["previous_image_id"],
                        *identity, service="urbita-auth")
-        if plan_auth(DIRECTORY, image, project=PROJECT) != deployment:
+        if snapshot() != deployment:
             raise RuntimeError("Auth changed during preparation")
         previous_schema = candidate_schema_contract(staged["previous_image_id"])
         candidate_schema = candidate_schema_contract(staged["candidate_image_id"])
@@ -83,12 +96,14 @@ def _prepare_images(request, state_db):
         expected = evidence(*ids)
         if json.dumps(crypto, sort_keys=True) != json.dumps(expected, sort_keys=True):
             raise RuntimeError("Invalid Auth crypto evidence")
-        if plan_auth(DIRECTORY, image, project=PROJECT) != deployment:
+        if snapshot() != deployment:
             raise RuntimeError("Auth changed during crypto verification")
-        if baseline(DIRECTORY, PROJECT, image) != observed:
+        if baseline(directory, project, image) != observed or (shared and snapshot() != deployment):
             raise RuntimeError("Auth baseline changed during preparation")
         result = {"prepared_at": int(time.time()), "synthetic_crypto": expected, "schema_contract": candidate_schema, "production_baseline": observed, "status": "images_staged", "deployment": deployment, "staged": staged,
                   "compatibility_validated": False, "activation_enabled": False}
+        if shared:
+            result["shared_inventory"] = inventory
         with closing(sqlite3.connect(state_db)) as db, db:
             db.execute("UPDATE auth_production_staging SET payload=? WHERE run_id=? AND attempt=?",
                        (json.dumps(result, sort_keys=True), *identity))
