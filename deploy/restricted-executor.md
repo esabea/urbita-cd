@@ -86,6 +86,36 @@ then restores the original image with Compose. It checks access tokens,
 rotates mobile and web refresh tokens across both transitions and verifies
 the two placeholder containers retain their IDs, start times and restart
 counts. These placeholders do not exercise API or worker business logic.
-Passing this rehearsal never grants production activation. A shared
-release also needs a fresh PREPARE, a verified production baseline,
-durable Compose configuration and a dedicated journaled release path.
+Passing this rehearsal never grants production activation.
+
+
+## Shared Auth release procedure
+
+The restricted executor uses agent.auth_shared_release. Keep the following
+settings absent by default. Never enable Finance and Auth activation together.
+
+1. Rehearse the exact pair as above. Verify the running identity, immutable
+   images, current Compose hashes, signing key mount and rollback pin. Keep
+   the existing VPS operations lock and the executor private state.
+2. Enable CD_AUTH_SHARED_APPROVAL=1 for a fresh signed PREPARE with shared
+   preparation enabled. Check its delivered result and verified image pair.
+   An older staging record without a shared inventory is insufficient.
+3. Remove the approval switch. Only for the approved release, bind
+   CD_AUTH_PREPARE_ID to RUN-ATTEMPT and set CD_AUTH_VERIFIED_PREVIOUS and
+   CD_AUTH_VERIFIED_CANDIDATE to the two exact digest references. Require
+   CD_FINANCE_ACTIVATE_ENABLED=0. Enable CD_AUTH_SHARED_ACTIVATE_ENABLED=1
+   in a temporary executor override. Keep the dispatcher read-only.
+4. Send a separate ACTIVATE with the exact image and receipt within 30
+   minutes of PREPARE. The executor checks the current baseline again and
+   updates only the single literal digest in preview.compose.yaml. Compose
+   runs only auth-internal with --no-deps, --no-build and --pull never.
+5. Check the delivered result and shared_auth_events in the private SQLite
+   state. A successful release ends in active. A verified automatic recovery
+   ends in rolled_back. A timeout, blocked state or unfinished transition
+   requires manual review. Do not retry or edit the journal to bypass it.
+   Inspect both image IDs, rendered configuration, live public identity
+   and sibling container IDs before choosing a recovery action.
+6. After the operation has stopped, remove temporary write access and
+   activation settings, reload systemd, restart only the idle executor and
+   verify the closed gate. Preserve the journal and rollback pin. No step
+   runs a database migration or restores the shared identity database.
