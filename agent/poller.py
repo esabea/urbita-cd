@@ -34,10 +34,10 @@ def authorize(issue, token, key):
     if (run["path"] != ".github/workflows/deploy.yml" or run["head_branch"] != "main"
             or run["event"] != "workflow_dispatch" or run["conclusion"] != "success"):
         raise ValueError("Workflow not authorized or not complete")
-    if request["mode"] == "activate" and (
+    if request["mode"] in ("activate", "rollback", "reconcile") and (
             run.get("id") != request["run_id"] or run.get("run_attempt") != request["attempt"]
             or run.get("status") != "completed" or request["attempt"] != 1):
-        raise ValueError("Fresh completed manual activation required")
+        raise ValueError("Fresh completed manual operation required")
     if issue["user"]["login"] != "github-actions[bot]":
         raise ValueError("Unexpected issue author")
     return request
@@ -63,6 +63,11 @@ def process_issue(issue, request, directory, db, *, shared_auth=False):
     if not claim_with_issue(db, request, int(issue['number'])):
         return
     try:
+        if (shared_auth and request["service"] == "urbita-auth"
+                and request["mode"] in ("rollback", "reconcile")):
+            from agent.auth_shared_recovery import execute as recover_shared
+            finish(db, request, recover_shared(db, request))
+            return
         if request["mode"] == "activate":
             if shared_auth and request["service"] == "urbita-auth":
                 from agent.auth_shared_release import execute as release_shared

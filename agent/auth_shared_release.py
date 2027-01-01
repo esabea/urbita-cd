@@ -23,6 +23,7 @@ def require(ok, message):
 
 def permitted():
     return (os.getenv("CD_AUTH_SHARED_ACTIVATE_ENABLED") == "1"
+            and os.getenv("CD_AUTH_SHARED_ROLLBACK_ENABLED", "0") == "0"
             and os.getenv("CD_AUTH_SHARED_PREPARE_ENABLED") == "1"
             and os.getenv("CD_FINANCE_ACTIVATE_ENABLED") == "0"
             and os.geteuid() == 0)
@@ -86,7 +87,7 @@ def others(inventory):
     return {k: v for k, v in inventory.items() if k != shared.SERVICE}
 
 
-def transition(previous, candidate, observe, phase, authorize):
+def transition(previous, candidate, observe, phase, authorize, *, manual_rollback=False):
     require(all(AUTH_IMAGE.fullmatch(i) for i in (previous, candidate))
             and previous != candidate, "Invalid release pair")
     before = shared.running_contract()
@@ -110,7 +111,7 @@ def transition(previous, candidate, observe, phase, authorize):
         return after[shared.SERVICE][0]
 
     authorize()
-    phase("activating")
+    phase("rolling_back" if manual_rollback else "activating")
     try:
         persist(original, changed)
         cid = verify(candidate, expected)
@@ -119,6 +120,9 @@ def transition(previous, candidate, observe, phase, authorize):
         phase("blocked")
         raise
     except Exception:
+        if manual_rollback:
+            phase("blocked")
+            raise
         try:
             phase("rolling_back")
             require(source().read_bytes() == changed and shared.render() == expected, "Ambiguous rollback")
@@ -129,8 +133,9 @@ def transition(previous, candidate, observe, phase, authorize):
             raise
         phase("rolled_back")
         return "rolled_back"
-    phase("active")
-    return "active"
+    final = "rolled_back" if manual_rollback else "active"
+    phase(final)
+    return final
 
 
 def observe(record, image, cid):

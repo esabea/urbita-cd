@@ -13,46 +13,55 @@ JWT exchange in both directions and refresh hash checks do not certify live
 credentials or the deployment environment. Only image IDs, algorithm, direction
 count and a success flag are retained from this probe.
 
-## Manual reconciliation
+## Shared Auth manual recovery
 
-Use service urbita-auth, mode reconcile, the same candidate build tag, and
-the original CD PREPARE run ID and attempt. The worker must separately allow
-CD_AUTH_RECONCILE_ENABLED=1. Version 2 signs the PREPARE identity together with
-the new request identity, expiry, mode and digest. Finance stays on version 1.
+These operations require the matching workflow on main and the matching
+restricted executor on the VPS. Both are disabled by default. Do not use
+the standalone Auth project or its fixture recovery scripts for urbita-internal.
 
-Inspect auth_production_staging and auth_release_events locally. A started
-preparation requires inspection of the original container, rollback pin and
-candidate digest. Never replay a claimed request. Interrupted activating or
-rolling_back phases become blocked on reconciliation. A blocked record prevents
-further mutation. Preserve the journal and request a reviewed recovery plan.
-Do not prune pins, restore PostgreSQL, migrate identity tables or rotate keys.
+For either operation, select urbita-auth, supply the original candidate CI
+tag, PREPARE run ID and attempt. Start a fresh manual workflow. The executor
+rejects retries. Use the result comment and the private shared_auth_events
+journal to confirm the outcome.
 
-## Before any production cutover
+### RECONCILE
 
-- Confirm the actual Compose directory, project, auth-only service, effective
-  environment, secrets mount, infrastructure network, running digest and health.
-  Compare configuration with the approved deployment files. The new Auth CI
-  no longer distributes compose.yaml or deploy.sh. Provision them separately.
-- Verify access from inside the systemd sandbox. ProtectSystem=strict and
-  StateDirectory do not by themselves allow writes to the legacy locks under
-  /opt. Auth opens existing locks read-only and obtains exclusive nonblocking Linux flock. Missing locks fail closed. Verify both existing lock files are regular, owned by urbita-cd and
-  mode 0600 with exactly one hard link. Keep the same inodes and lock order. Do not grant broad directory
-  write access or bypass ownership validation.
-- Require fresh independently approved evidence for the exact image pair,
-  schema, baseline container, compatibility fingerprint and rollback pin.
-  Verify session continuity and configuration stability before enabling any
-  mutation. Activation requires a PREPARE less than 30 minutes old and a successful
-  isolated probe for the staged pair. The worker checks freshness again before
-  recording the transition. Older records without a timestamp require a new
-  PREPARE. Rollback uses the current active journal entry and a new signed
-  request, independently of the original PREPARE age. Unknown phases block
-  operation. The production approval mechanism is intentionally unfinished.
-- ACTIVATE would require the candidate digest. ROLLBACK would require the previous
-  digest and the current successful activation. Both use only the auth service,
-  no build, no pull and no dependencies. The hard gate remains closed even if
-  environment flags are set. ACTIVATE is visible for request validation. ROLLBACK is not offered.
-- Retiring the shared SSH job also stops automatic staging deployments.
-  Arrange a staging replacement before adopting that branch if required.
+Enable CD_AUTH_SHARED_RECONCILE_ENABLED=1 for a signed version 2 reconcile
+request. Leave the confirmation and approved image fields empty. The agent
+checks the delivered preparation, latest journal history, local image IDs,
+rollback pin, schema contract, sibling inventory, current Compose model,
+Auth identity and HTTP endpoints. It never writes Compose files or replays
+a transition. It can start isolated offline schema probes. A manual review
+result is not permission to proceed. Investigate interrupted, superseded
+or ambiguous states without altering journal rows.
+
+### ROLLBACK
+
+Only a confirmed active release is eligible. Inspect the active Auth container
+and record its full 64-character ID. Independently confirm the PREPARE
+identity, original ACTIVATE run ID and both immutable image references.
+Keep both activation gates off. Require CD_FINANCE_ACTIVATE_ENABLED=0.
+Set these temporary values on the restricted executor only.
+
+- CD_AUTH_SHARED_ROLLBACK_ENABLED=1
+- CD_AUTH_PREPARE_ID=PREPARE_RUN-ATTEMPT
+- CD_AUTH_ROLLBACK_ACTIVATION=ACTIVATE_RUN
+- CD_AUTH_ROLLBACK_CONTAINER=FULL_CURRENT_CONTAINER_ID
+- CD_AUTH_VERIFIED_PREVIOUS and CD_AUTH_VERIFIED_CANDIDATE matching the release
+
+Grant temporary write access for atomic replacement of preview.compose.yaml
+under the VPS operations lock. Leave the API override and Finance protected.
+Choose rollback and enter the full previous repository@sha256 reference in
+approved_image. The signed version 3 payload binds the validated candidate
+and the explicit rollback target. The executor verifies both against the
+journal. It replaces only auth-internal and checks the restored identity and
+sibling containers. A manual rollback failure blocks further transitions
+without reactivating the rejected image. Never restore the identity database.
+
+After delivery and once idle, remove the temporary settings and write access,
+reload systemd and restart only the idle executor. Verify both gates are
+closed, the recorded phase is rolled_back and the previous image is pinned
+in the rendered project. A timeout requires manual inspection.
 
 ## Reproduce with disposable local Docker resources
 

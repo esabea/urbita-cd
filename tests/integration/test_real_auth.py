@@ -485,7 +485,7 @@ finally:
                 for field in ("mobile", "web"):
                     self.assertTrue(json.loads(renewed)[field] != json.loads(current)[field])
                 current, initial = renewed, cid
-                if image == os.environ["CANDIDATE_IMAGE"]:
+                if image == os.environ["CANDIDATE_IMAGE"] and "injected" not in phases:
                     phases.append("injected")
                     raise RuntimeError("Injected failure after candidate rotation")
             original = primary.read_bytes()
@@ -495,6 +495,13 @@ finally:
                                     observe, phases.append, lambda: None)
             self.assertEqual(result, "rolled_back")
             self.assertEqual(phases, ["activating", "injected", "rolling_back", "rolled_back"])
+            self.assertEqual(primary.read_bytes(), original)
+            with patch.multiple(auth_shared, DIRECTORY=root, PROJECT=project):
+                self.assertEqual(transition(os.environ["PREVIOUS_IMAGE"], os.environ["CANDIDATE_IMAGE"],
+                                            observe, phases.append, lambda: None), "active")
+                self.assertEqual(transition(os.environ["CANDIDATE_IMAGE"], os.environ["PREVIOUS_IMAGE"],
+                                            observe, phases.append, lambda: None, manual_rollback=True), "rolled_back")
+            self.assertEqual(phases[-4:], ["activating", "active", "rolling_back", "rolled_back"])
             self.assertEqual(primary.read_bytes(), original)
         finally:
             run(*common, "down", "--timeout", "5")

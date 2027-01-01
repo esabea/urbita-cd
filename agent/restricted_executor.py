@@ -35,6 +35,9 @@ def read_number(client, uid):
 
 
 def shared_allowed(mode):
+    if mode in ("rollback", "reconcile"):
+        from agent.auth_shared_recovery import allowed
+        return allowed(mode)
     if mode == "activate":
         from agent.auth_shared_release import permitted as auth_permitted
         return auth_permitted()

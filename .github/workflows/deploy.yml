@@ -3,21 +3,22 @@ on:
   workflow_dispatch:
     inputs:
       service:
-        description: Service to prepare
+        description: Service
         type: choice
         options: [urbita-finance, urbita-auth]
         default: urbita-finance
         required: true
       build_tag:
-        description: "CI tag build/production/RUN_ID-ATTEMPT"
+        description: "Candidate CI tag build/production/RUN_ID-ATTEMPT (also for rollback)"
         required: true
         type: string
       mode:
-        description: Manual operation (production activation locked)
+        description: Manual operation (rollback and reconcile for Auth only)
         type: choice
         options:
           - dry-run
           - prepare
+          - rollback
           - reconcile
           - activate
         default: dry-run
@@ -27,15 +28,15 @@ on:
         required: false
         type: string
       approved_image:
-        description: Exact prepared image including repository and sha256 digest for ACTIVATE
+        description: Exact repository@sha256 digest of candidate for ACTIVATE or previous image for ROLLBACK
         type: string
         required: false
       prepare_run:
-        description: PREPARE run ID for activation or reconciliation
+        description: PREPARE run ID for activation, rollback or reconciliation
         type: string
         required: false
       prepare_attempt:
-        description: PREPARE attempt for activation or reconciliation
+        description: PREPARE attempt for activation, rollback or reconciliation
         type: string
         required: false
 permissions:

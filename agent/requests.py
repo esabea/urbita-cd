@@ -18,11 +18,18 @@ def parse(body, now=None):
     if data["version"] == 2:
         fields.update(("prepare_run_id", "prepare_attempt"))
         allowed = {"urbita-finance": ("activate",), "urbita-auth": ("activate", "rollback", "reconcile")}
+    if data["version"] == 3:
+        fields.update(("prepare_run_id", "prepare_attempt", "rollback_image"))
+        allowed = {"urbita-auth": ("rollback",)}
+        target = data.get("rollback_image")
+        if (not isinstance(target, str) or not re.fullmatch(r"ghcr\.io/esabea/urbita-auth@sha256:[a-f0-9]{64}", target)
+                or target == data.get("image") or data.get("attempt") != 1):
+            raise ValueError("Distinct immutable Auth rollback image required")
     if data.get("mode") == "activate":
         fields.add("confirmation")
         if not isinstance(data.get("confirmation"), str) or not re.fullmatch("[a-f0-9]{32}", data["confirmation"]):
             raise ValueError("PREPARE confirmation required")
-    if set(data) != fields or data["version"] not in (1, 2):
+    if set(data) != fields or data["version"] not in (1, 2, 3):
         raise ValueError("Invalid request fields")
     service = data["service"]
     if not isinstance(service, str) or service not in allowed or data["mode"] not in allowed[service]:
