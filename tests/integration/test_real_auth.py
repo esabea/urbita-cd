@@ -471,20 +471,30 @@ finally:
             initial, state = snapshot(SERVICE)
             self.assertEqual(state.split()[0], old)
             current = credentials
-            update = root / "auth-update.compose.json"
-            for key, expected in (("CANDIDATE_IMAGE", new), ("PREVIOUS_IMAGE", old)):
-                update.write_text(json.dumps({"services": {SERVICE: {"image": os.environ[key]}}}))
-                args = common + ["-f", update.name]
-                run(*args, "up", "-d", "--no-deps", "--no-build", "--pull", "never",
-                    "--wait", "--wait-timeout", "90", SERVICE)
+            from agent.auth_shared_release import transition, runtime_check
+            phases = []
+            def observe(image, container):
+                nonlocal current, initial
                 cid, state = snapshot(SERVICE)
+                self.assertEqual(cid, container)
                 self.assertNotEqual(cid, initial)
-                self.assertEqual(state.split()[0], expected)
+                self.assertEqual(state.split()[0], new if image == os.environ["CANDIDATE_IMAGE"] else old)
                 self.assertEqual(before, {name: snapshot(name) for name in siblings})
                 self.assertEqual(session(cid, current, "check"), "session continuity verified")
                 renewed = session(cid, current, "rotate")
                 for field in ("mobile", "web"):
                     self.assertTrue(json.loads(renewed)[field] != json.loads(current)[field])
                 current, initial = renewed, cid
+                if image == os.environ["CANDIDATE_IMAGE"]:
+                    phases.append("injected")
+                    raise RuntimeError("Injected failure after candidate rotation")
+            original = primary.read_bytes()
+            with patch.multiple(auth_shared, DIRECTORY=root, PROJECT=project):
+                runtime_check(os.environ["PREVIOUS_IMAGE"], os.environ["CANDIDATE_IMAGE"])
+                result = transition(os.environ["PREVIOUS_IMAGE"], os.environ["CANDIDATE_IMAGE"],
+                                    observe, phases.append, lambda: None)
+            self.assertEqual(result, "rolled_back")
+            self.assertEqual(phases, ["activating", "injected", "rolling_back", "rolled_back"])
+            self.assertEqual(primary.read_bytes(), original)
         finally:
             run(*common, "down", "--timeout", "5")

@@ -102,6 +102,8 @@ def _prepare_images(request, state_db, *, shared=False):
             raise RuntimeError("Auth baseline changed during preparation")
         result = {"prepared_at": int(time.time()), "synthetic_crypto": expected, "schema_contract": candidate_schema, "production_baseline": observed, "status": "images_staged", "deployment": deployment, "staged": staged,
                   "compatibility_validated": False, "activation_enabled": False}
+        if shared:
+            result["shared_inventory"] = inventory
         with closing(sqlite3.connect(state_db)) as db, db:
             db.execute("UPDATE auth_production_staging SET payload=? WHERE run_id=? AND attempt=?",
                        (json.dumps(result, sort_keys=True), *identity))

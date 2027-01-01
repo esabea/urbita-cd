@@ -64,6 +64,10 @@ def process_issue(issue, request, directory, db, *, shared_auth=False):
         return
     try:
         if request["mode"] == "activate":
+            if shared_auth and request["service"] == "urbita-auth":
+                from agent.auth_shared_release import execute as release_shared
+                finish(db, request, release_shared(db, request))
+                return
             from agent.activation_policy import dispatch
             finish(db, request, dispatch(db, directory, request))
             return
@@ -71,7 +75,12 @@ def process_issue(issue, request, directory, db, *, shared_auth=False):
             if shared_auth:
                 from agent.auth_shared import dry_run as shared_dry_run, prepare_shared
                 if request["mode"] == "prepare" and os.getenv("CD_AUTH_SHARED_PREPARE_ENABLED") == "1":
-                    prepare_shared(request, db)
+                    staged = prepare_shared(request, db)
+                    if os.getenv("CD_AUTH_SHARED_APPROVAL") == "1":
+                        from agent.activation_policy import register
+                        register(db, request, "Auth staged. Host authorization required.",
+                                 staged["deployment"], staged["staged"])
+                        return
                     finish(db, request, "Shared Auth images staged. Synthetic checks passed. "
                            "Production compatibility pending. No deployment performed.")
                     return
